@@ -1,6 +1,6 @@
 """GM commands for testers, relayed to the sprk server's private admin listener.
 
-Every command lives under the `gm` group and only runs in GM_CHANNEL_ID.
+Every command lives under the `gm` group and only runs in the GM_CHANNEL_IDS channels.
 To add one: write a `@gm.command(...)` method that calls `self.request(...)`.
 """
 
@@ -30,8 +30,8 @@ class GM(commands.Cog):
         self.api = GMClient(settings.GM_SERVER, settings.GM_KEY)
 
     async def cog_check(self, ctx):
-        # Testers use these only in the GM channel; elsewhere it's a check failure.
-        return ctx.channel is not None and ctx.channel.id == settings.GM_CHANNEL_ID
+        # Testers use these only in the GM channels; elsewhere it's a check failure.
+        return ctx.channel is not None and ctx.channel.id in settings.GM_CHANNEL_IDS
 
     async def request(self, ctx, path, fields=None):
         """Call the GM server; on failure reply with the reason and return None."""
@@ -115,7 +115,7 @@ class GM(commands.Cog):
 
 
 async def setup(client):
-    if not (settings.GM_SERVER and settings.GM_KEY and settings.GM_CHANNEL_ID):
-        log.info("GM commands disabled; set GM_SERVER, GM_KEY and GM_CHANNEL_ID.")
+    if not (settings.GM_SERVER and settings.GM_KEY and settings.GM_CHANNEL_IDS):
+        log.info("GM commands disabled; set GM_SERVER, GM_KEY and GM_CHANNEL_IDS.")
         return
     await client.add_cog(GM(client))

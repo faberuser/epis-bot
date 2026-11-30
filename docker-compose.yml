@@ -21,7 +21,7 @@ services:
       KRE_INVITE: ${KRE_INVITE:-}
       GM_SERVER: ${GM_SERVER:-}
       GM_KEY: ${GM_KEY:-}
-      GM_CHANNEL_ID: ${GM_CHANNEL_ID:-0}
+      GM_CHANNEL_IDS: ${GM_CHANNEL_IDS:-}
     volumes:
       - bot-data:/app/data
     stop_grace_period: 30s
