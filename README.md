@@ -11,6 +11,7 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - New tweets from [@kingsraid_msg](https://x.com/kingsraid_msg) and official [KING's RAID RE:VERSE Steam announcements](https://store.steampowered.com/news/app/3689540).
 - King's Raid Guide from KR Encyclopedia (the bot need to be in the server).
 - Softcap and other things.
+- GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss.
 
 ## Installations
 
@@ -46,3 +47,6 @@ All settings come from environment variables. For local development, `settings.p
 | `KRE_GUILD_ID`           | Guide source server ID, as an integer. Defaults to `0` (disabled).                                                                                                     |
 | `KRE_CATEGORIES`         | Comma-separated category IDs, e.g. `123456789012345678,234567890123456789`. Blank disables guides.                                                                     |
 | `KRE_INVITE`             | Optional invite URL displayed with guides. Blank omits the attribution link.                                                                                           |
+| `GM_SERVER`              | sprk private admin listener as `host:port` or URL, e.g. `192.168.1.27:8082`. Not the game port or Cloudflare hostname. Blank disables GM commands.                     |
+| `GM_KEY`                 | GM administrator key (`SPRK_GM_KEY` for `gm.py`). Blank disables GM commands.                                                                                          |
+| `GM_CHANNEL_ID`          | The only channel where `gm` commands run, as an integer. `0` (default) disables GM commands.                                                                           |

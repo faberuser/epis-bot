@@ -61,6 +61,27 @@ def _categories():
     return values
 
 
+def _gm_server():
+    server = os.getenv("GM_SERVER", "").strip().rstrip("/")
+    if server and "://" not in server:
+        server = "http://" + server
+    return server
+
+
+def _gm_channel_id():
+    try:
+        value = int(os.getenv("GM_CHANNEL_ID", "0") or "0")
+    except ValueError:
+        raise ValueError(
+            "GM_CHANNEL_ID must be a nonnegative integer channel ID (0 disables GM commands)"
+        ) from None
+    if value < 0:
+        raise ValueError(
+            "GM_CHANNEL_ID must be a nonnegative integer channel ID (0 disables GM commands)"
+        )
+    return value
+
+
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 PREFIX = _prefixes()
 BEARER_TOKEN = os.getenv("BEARER_TOKEN", "").strip()
@@ -77,3 +98,7 @@ KR_LANGUAGE = os.getenv("KR_LANGUAGE", "en").strip() or "en"
 KRE_GUILD_ID = _guild_id()
 KRE_CATEGORIES = _categories()
 KRE_INVITE = os.getenv("KRE_INVITE", "").strip()
+# sprk GM admin listener; any blank value disables the GM commands.
+GM_SERVER = _gm_server()
+GM_KEY = os.getenv("GM_KEY", "").strip()
+GM_CHANNEL_ID = _gm_channel_id()

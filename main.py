@@ -10,7 +10,7 @@ from discord.ext import commands, tasks
 import settings
 
 DATA = Path("data")
-COG_FOLDERS = ("bot", "kr", "tasks")
+COG_FOLDERS = ("bot", "kr", "tasks", "gm")
 log = logging.getLogger(__name__)
 
 
@@ -168,11 +168,14 @@ def create_bot():
 
     @bot.tree.error
     async def application_command_error(interaction, error):
-        log.error(
-            "Application command failed",
-            exc_info=(type(error), error, error.__traceback__),
-        )
-        message = "This command failed. Please try again later."
+        if isinstance(error, (discord.app_commands.CheckFailure, commands.CheckFailure)):
+            message = "You don't have permission to use this command here."
+        else:
+            log.error(
+                "Application command failed",
+                exc_info=(type(error), error, error.__traceback__),
+            )
+            message = "This command failed. Please try again later."
         if interaction.response.is_done():
             await interaction.followup.send(message, ephemeral=True)
         else:
