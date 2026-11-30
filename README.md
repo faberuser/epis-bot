@@ -49,4 +49,4 @@ All settings come from environment variables. For local development, `settings.p
 | `KRE_INVITE`             | Optional invite URL displayed with guides. Blank omits the attribution link.                                                                                           |
 | `GM_SERVER`              | sprk private admin listener as `host:port` or URL, e.g. `192.168.1.27:8082`. Not the game port or Cloudflare hostname. Blank disables GM commands.                     |
 | `GM_KEY`                 | GM administrator key (`SPRK_GM_KEY` for `gm.py`). Blank disables GM commands.                                                                                          |
-| `GM_CHANNEL_ID`          | The only channel where `gm` commands run, as an integer. `0` (default) disables GM commands.                                                                           |
+| `GM_CHANNEL_IDS`         | Comma-separated channel IDs where `gm` commands run, e.g. `123456789012345678,234567890123456789`. Blank disables GM commands.                                         |

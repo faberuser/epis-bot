@@ -68,18 +68,21 @@ def _gm_server():
     return server
 
 
-def _gm_channel_id():
+def _gm_channel_ids():
+    raw = os.getenv("GM_CHANNEL_IDS", "").strip()
+    if not raw:
+        return frozenset()
     try:
-        value = int(os.getenv("GM_CHANNEL_ID", "0") or "0")
+        values = [int(value.strip()) for value in raw.split(",")]
     except ValueError:
         raise ValueError(
-            "GM_CHANNEL_ID must be a nonnegative integer channel ID (0 disables GM commands)"
+            "GM_CHANNEL_IDS must contain comma-separated positive integer channel IDs"
         ) from None
-    if value < 0:
+    if any(value <= 0 for value in values):
         raise ValueError(
-            "GM_CHANNEL_ID must be a nonnegative integer channel ID (0 disables GM commands)"
+            "GM_CHANNEL_IDS must contain comma-separated positive integer channel IDs"
         )
-    return value
+    return frozenset(values)
 
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
@@ -101,4 +104,4 @@ KRE_INVITE = os.getenv("KRE_INVITE", "").strip()
 # sprk GM admin listener; any blank value disables the GM commands.
 GM_SERVER = _gm_server()
 GM_KEY = os.getenv("GM_KEY", "").strip()
-GM_CHANNEL_ID = _gm_channel_id()
+GM_CHANNEL_IDS = _gm_channel_ids()
