@@ -2,7 +2,7 @@
 
 Members create, link, list and delete their game accounts with /account, and
 confirm the code SprkLauncher shows with /account verify. Each
-game server allows a few accounts per member (SPRK_DISCORD_MAX_ACCOUNTS there)
+game server allows a few accounts per member (max_accounts in GAME_SERVERS)
 and keeps a deleted account's slot taken for a while. Members who leave the
 Discord server, or are blocked from verification, are suspended on every game
 server and unsuspended when they return; a periodic sync catches anything
@@ -36,9 +36,11 @@ class Server:
     def __init__(self, config: settings.GameServer):
         self.name = config.name
         self.api = GMClient(config.address, config.key)
+        self.max_accounts = config.max_accounts
 
     async def call(self, action: str, **fields) -> dict:
-        return await self.api.post(PATH, {"Action": action, **fields})
+        # The game server uses this limit instead of its own SPRK_DISCORD_MAX_ACCOUNTS.
+        return await self.api.post(PATH, {"Action": action, "MaxAccounts": self.max_accounts, **fields})
 
 
 def describe(server: Server, data: dict) -> str:

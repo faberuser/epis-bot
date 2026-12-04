@@ -63,7 +63,8 @@ All settings come from environment variables. For local development, `settings.p
 | `VERIFY_QUESTION_SECONDS` | Time for each question, at least `10`; defaults to `30`.                                                                                                              |
 | `VERIFY_MIN_ACCOUNT_AGE_DAYS` | Minimum Discord account age before testing; defaults to `30`.                                                                                                     |
 | `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
-| `GAME_SERVERS`           | JSON list of game servers for `/account`, e.g. `[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]`: each server's private GM listener and `SPRK_GM_KEY`. Blank uses `GM_SERVER` and `GM_KEY` as one server. Needs verification. |
+| `GAME_SERVERS`           | JSON list of game servers for `/account`, e.g. `[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]`: each server's private GM listener and `SPRK_GM_KEY`, plus an optional `"max_accounts"`: accounts per member on that server. Blank uses `GM_SERVER` and `GM_KEY` as one server. Needs verification. |
+| `GAME_MAX_ACCOUNTS`      | Game accounts per member on servers whose `GAME_SERVERS` entry has no `"max_accounts"`. Default 2. |
 
 ## New-member verification
 
@@ -103,7 +104,7 @@ Verified members (with the member role) manage their sprk accounts with slash co
 - `/account list` shows their accounts on every server, free slots, and when a deleted account's slot frees up.
 - `/account delete <server> <username>` deletes an account and its save after a confirmation.
 
-Each game server allows `SPRK_DISCORD_MAX_ACCOUNTS` accounts per member (default 4) and holds a deleted account's slot for `SPRK_DISCORD_SLOT_HOLD_DAYS` (default 7); servers count separately. Members who leave the Discord server, or are blocked with `verify block`, are suspended on every server and unsuspended when they return; the bot also re-checks every 30 minutes, for changes it missed while offline.
+Each game server allows `max_accounts` accounts per member (default `GAME_MAX_ACCOUNTS`, 2) and holds a deleted account's slot for `SPRK_DISCORD_SLOT_HOLD_DAYS` (default 7); servers count separately. Members who leave the Discord server, or are blocked with `verify block`, are suspended on every server and unsuspended when they return; the bot also re-checks every 30 minutes, for changes it missed while offline.
 
 Suspensions and missing links only refuse logins once a game server runs with `SPRK_DISCORD_CHECKS=1`. Only new players need a link: accounts that already existed when the server first ran this feature never do (they can still link, and are then suspended like anyone else if they leave). `/account-admin status` shows both counts.
 

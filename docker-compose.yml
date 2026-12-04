@@ -34,6 +34,7 @@ services:
       VERIFY_MIN_ACCOUNT_AGE_DAYS: ${VERIFY_MIN_ACCOUNT_AGE_DAYS:-}
       VERIFY_COOLDOWN_HOURS: ${VERIFY_COOLDOWN_HOURS:-}
       GAME_SERVERS: ${GAME_SERVERS:-}
+      GAME_MAX_ACCOUNTS: ${GAME_MAX_ACCOUNTS:-2}
     volumes:
       # Host folder for runtime data, including the private verification bank at
       # data/verify/questions.json. Must be owned by the bot's user: chown -R 10001:10001

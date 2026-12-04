@@ -88,10 +88,11 @@ def _gm_channel_ids():
 class GameServer:
     """A game server's private GM listener, which the bot manages accounts on."""
 
-    def __init__(self, name, address, key):
+    def __init__(self, name, address, key, max_accounts):
         self.name = name
         self.address = address
         self.key = key
+        self.max_accounts = max_accounts
 
 
 def _address(value):
@@ -100,14 +101,15 @@ def _address(value):
 
 
 def _game_servers():
+    default_max = _integer("GAME_MAX_ACCOUNTS", 2, minimum=1, maximum=100)
     raw = os.getenv("GAME_SERVERS", "").strip()
     if not raw:
         # A single GM_SERVER still works for accounts.
         server, key = _address(os.getenv("GM_SERVER", "")), os.getenv("GM_KEY", "").strip()
-        return [GameServer("Game", server, key)] if server and key else []
+        return [GameServer("Game", server, key, default_max)] if server and key else []
     hint = (
         'GAME_SERVERS must be a JSON list like '
-        '[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]'
+        '[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "...", "max_accounts": 2}]'
     )
     try:
         values = json.loads(raw)
@@ -120,8 +122,11 @@ def _game_servers():
             for field in ("name", "address", "key")
         ):
             raise ValueError(hint)
+        max_accounts = value.get("max_accounts", default_max)
+        if type(max_accounts) is not int or not 1 <= max_accounts <= 100:
+            raise ValueError(f'{value["name"]}: "max_accounts" must be a whole number from 1 to 100')
         servers.append(
-            GameServer(value["name"].strip()[:50], _address(value["address"]), value["key"].strip())
+            GameServer(value["name"].strip()[:50], _address(value["address"]), value["key"].strip(), max_accounts)
         )
     if len({server.name.casefold() for server in servers}) != len(servers):
         raise ValueError("GAME_SERVERS names must be different")
