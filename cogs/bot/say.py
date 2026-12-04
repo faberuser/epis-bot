@@ -169,6 +169,57 @@ class Say(commands.Cog):
             f"Posted{f' as {parts} messages' if parts > 1 else ''}: {message.jump_url}", ephemeral=True
         )
 
+    @commands.command(name="say", help="Post the rest of your message as the bot: say [#channel] <text or attached file>")
+    @commands.guild_only()
+    async def say_prefix(self, ctx: commands.Context):
+        """A normal message keeps its markdown and line breaks, so the text is
+        taken as typed: everything after the command, or an attached file."""
+        if not ctx.author.guild_permissions.manage_guild:
+            await ctx.reply("You need the Manage Server permission.", mention_author=False)
+            return
+        text = ctx.message.content[len(ctx.prefix) + len(ctx.invoked_with):]
+        target = ctx.channel
+        # An optional channel mention first: say #announcements ...
+        match = re.match(r"\s*<#(\d+)>", text)
+        if match:
+            target = ctx.guild.get_channel_or_thread(int(match.group(1)))
+            text = text[match.end():]
+        text = text.strip("\n").lstrip(" ")
+        attachment = ctx.message.attachments[0] if ctx.message.attachments else None
+        if attachment is not None and not text:
+            if attachment.size > MAX_FILE_BYTES:
+                await ctx.reply("That file is too big (100 KB at most).", mention_author=False)
+                return
+            try:
+                text = (await attachment.read()).decode("utf-8-sig").replace("\r\n", "\n")
+            except UnicodeDecodeError:
+                await ctx.reply("That file isn't plain text (UTF-8). Use a .md or .txt file.", mention_author=False)
+                return
+        if not text.strip():
+            await ctx.reply(
+                f"Write the message after the command, e.g. `{ctx.clean_prefix}say #news **Hello**`, "
+                "or attach a .md/.txt file. Pings are off; use `/say` with `allow_mentions` to ping.",
+                mention_author=False,
+            )
+            return
+        problem = can_post(ctx.author, target)
+        if problem:
+            await ctx.reply(problem, mention_author=False)
+            return
+        try:
+            message = await post(target, text, allow_mentions=False)
+        except discord.HTTPException as error:
+            await ctx.reply(f"Couldn't post it: {error.text or error}", mention_author=False)
+            return
+        log.info("%s (%s) posted with %ssay in #%s", ctx.author, ctx.author.id, ctx.prefix, target)
+        if target == ctx.channel:
+            try:
+                await ctx.message.delete()  # Leave only the bot's message behind.
+            except discord.HTTPException:
+                pass
+        else:
+            await ctx.reply(f"Posted: {message.jump_url}", mention_author=False)
+
     @app_commands.command(name="say-edit", description="Edit a message the bot posted")
     @app_commands.describe(
         message_link="The message's link (right-click it → Copy Message Link)",

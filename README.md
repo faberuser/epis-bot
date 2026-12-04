@@ -14,7 +14,7 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss.
 - New-member verification: a timed English test and a rules/install quiz before members see the server.
 - Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`.
-- `/say` for members with Manage Server: post as the bot, with Discord markdown, typed in a form or from an attached `.md`/`.txt` file (longer text is split into several messages). Pings are off unless `allow_mentions` is on. `/say-edit <message link>` edits a message the bot posted.
+- `/say` for members with Manage Server: post as the bot, with Discord markdown, typed in a form or from an attached `.md`/`.txt` file (longer text is split into several messages). Pings are off unless `allow_mentions` is on. `/say-edit <message link>` edits a message the bot posted. `e.say [#channel] <text>` (or with a file attached) does the same from a normal message, which keeps markdown and line breaks as typed; it never pings.
 
 ## Installations
 
