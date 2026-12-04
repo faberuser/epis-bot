@@ -74,13 +74,16 @@ def _question(section, position, raw, seen) -> Question:
     choices = tuple(choice.strip() for choice in choices)
     if len({choice.casefold() for choice in choices}) != len(choices):
         raise BankError(f"{where}: two choices are the same")
+    # Choices differ by more than case, so the answer may be written in any case.
     answer = raw.get("answer")
-    if not isinstance(answer, str) or answer.strip() not in choices:
-        raise BankError(f"{where}: answer must match one of its choices exactly")
+    wanted = answer.strip().casefold() if isinstance(answer, str) else None
+    answer = next((choice for choice in choices if choice.casefold() == wanted), None)
+    if answer is None:
+        raise BankError(f"{where}: answer must match one of its choices (capitals don't matter)")
     source = raw.get("source", "")
     if not isinstance(source, str) or len(source) > 200:
         raise BankError(f"{where}: source must be text of at most 200 characters")
-    return Question(qid, section, text.strip(), choices, answer.strip(), source.strip())
+    return Question(qid, section, text.strip(), choices, answer, source.strip())
 
 
 def load_bank(path) -> dict[str, tuple[Question, ...]]:
