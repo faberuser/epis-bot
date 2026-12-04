@@ -6,7 +6,8 @@ and keeps a deleted account's slot taken for a while. Members who leave the
 Discord server, or are blocked from verification, are suspended on every game
 server and unsuspended when they return; a periodic sync catches anything
 missed while the bot was offline. Whether a suspension or a missing link
-actually refuses logins is each game server's SPRK_DISCORD_CHECKS switch.
+actually refuses logins is each game server's SPRK_DISCORD_CHECKS switch;
+accounts that existed before linking never need a link.
 """
 
 import asyncio
@@ -331,6 +332,8 @@ class Accounts(commands.Cog):
             if data.get("AccountId")
             else "In game: not played yet",
         ]
+        if data.get("Legacy"):
+            lines.append("Existed before Discord linking: doesn't need a link")
         if data.get("Exempt"):
             lines.append(f"Exempt from Discord checks: {data.get('ExemptReason')}")
         await interaction.followup.send(
@@ -387,7 +390,8 @@ class Accounts(commands.Cog):
             lines.append(
                 f"**{server.name}**: login checks **{'on' if data['Checks'] else 'off'}**, "
                 f"{data['Max']} accounts per member, deleted slots held {data['HoldDays']} days, "
-                f"{data['Unlinked']} accounts neither linked nor exempt"
+                f"{data['Legacy']} existing accounts that never need a link, "
+                f"{data['Unlinked']} newer accounts without one"
             )
         await interaction.followup.send("\n".join(lines), ephemeral=True)
 

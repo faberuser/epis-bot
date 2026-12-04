@@ -104,7 +104,7 @@ Verified members (with the member role) manage their sprk accounts with slash co
 
 Each game server allows `SPRK_DISCORD_MAX_ACCOUNTS` accounts per member (default 4) and holds a deleted account's slot for `SPRK_DISCORD_SLOT_HOLD_DAYS` (default 7); servers count separately. Members who leave the Discord server, or are blocked with `verify block`, are suspended on every server and unsuspended when they return; the bot also re-checks every 30 minutes, for changes it missed while offline.
 
-Suspensions and missing links only refuse logins once a game server runs with `SPRK_DISCORD_CHECKS=1`. Until then, members can link at their own pace. Before turning it on, `/account-admin status` shows how many accounts on each server are neither linked nor exempt.
+Suspensions and missing links only refuse logins once a game server runs with `SPRK_DISCORD_CHECKS=1`. Only new players need a link: accounts that already existed when the server first ran this feature never do (they can still link, and are then suspended like anyone else if they leave). `/account-admin status` shows both counts.
 
 Moderators (Manage Roles) have `/account-admin`: `list <user>`, `whois <server> <username>`, `exempt <server> <username> <reason>` for moderator and test accounts that should skip the Discord checks, `unexempt`, and `status`.
 
