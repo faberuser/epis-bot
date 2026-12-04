@@ -129,6 +129,7 @@ class Verification(commands.Cog):
         self.store = VerifyStore(DATABASE)
         self.sessions: dict[int, Session] = {}
         self.bank = None
+        self.granting = False
 
     async def cog_load(self):
         stale = self.store.interrupt_unfinished()
@@ -458,6 +459,7 @@ class Verification(commands.Cog):
             f"`{prefix}verify panel [channel]` — post the Start button\n"
             f"`{prefix}verify status <user>` — passes, failures, cooldown and recent attempts\n"
             f"`{prefix}verify pass <member>` — verify a member without the test\n"
+            f"`{prefix}verify grant-existing [confirm]` — verify everyone already in the server\n"
             f"`{prefix}verify revoke <member>` — remove a pass and the role; they can test again\n"
             f"`{prefix}verify reset <user>` — clear failures, cooldown and block\n"
             f"`{prefix}verify block <user>` — remove the role, stop them from testing and suspend their game accounts\n"
@@ -536,6 +538,87 @@ class Verification(commands.Cog):
                 description=f"{member.mention} (`{member.id}`) by {ctx.author.mention}",
             )
         )
+
+    @verify.command(
+        name="grant-existing",
+        description="Verify everyone already in the server (run once when turning verification on)",
+    )
+    @app_commands.describe(confirm="Leave off to see how many members it would change")
+    async def grant_existing(self, ctx, confirm: bool = False):
+        guild = ctx.guild
+        role = guild.get_role(settings.VERIFY_MEMBER_ROLE_ID)
+        if role is None:
+            await ctx.send("The member role (VERIFY_MEMBER_ROLE_ID) doesn't exist.", ephemeral=True)
+            return
+        if self.granting:
+            await ctx.send("This is already running.", ephemeral=True)
+            return
+        await ctx.defer(ephemeral=True)
+        if not guild.chunked:
+            await guild.chunk()
+        # Only people here now: anyone joining while this runs takes the test.
+        started = discord.utils.utcnow()
+        members = [m for m in guild.members if not m.bot and (m.joined_at is None or m.joined_at <= started)]
+        blocked = {m.id for m in members if (self.store.user(m.id) or {}).get("blocked")}
+        todo = [m for m in members if m.id not in blocked and role not in m.roles]
+        have_role = [m for m in members if m.id not in blocked and role in m.roles]
+        if not confirm:
+            await ctx.send(
+                f"{len(todo)} members would get {role.mention}, and be recorded as verified so they "
+                f"never take the test. {len(have_role)} already have the role, {len(blocked)} blocked "
+                "members are skipped, and bots are left alone.\n"
+                "Run it again with `confirm: True` to start. It can take a while: progress is "
+                "posted in this channel.",
+                ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        self.granting = True
+        try:
+            now = int(time.time())
+            # Members who already have the role keep it on rejoining, too.
+            for member in have_role:
+                if not (self.store.user(member.id) or {}).get("passed_at"):
+                    self.store.record_pass(member.id, now, by=ctx.author.id)
+            await ctx.send(f"Starting: {len(todo)} members to verify. Progress is below.", ephemeral=True)
+            progress = await ctx.channel.send(
+                f"Verifying existing members: 0/{len(todo)}…",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            done = failed = 0
+            stopped = None
+            for index, member in enumerate(todo, 1):
+                if guild.get_member(member.id) is None:
+                    continue  # Left meanwhile.
+                try:
+                    await member.add_roles(role, reason=f"Existing member, verified by {ctx.author}")
+                except discord.Forbidden:
+                    stopped = "the bot isn't allowed to give the role: check Manage Roles and that its role is above the member role"
+                    break
+                except discord.HTTPException as error:
+                    failed += 1
+                    log.warning("Could not give %s the member role: %s", member.id, error)
+                    continue
+                self.store.record_pass(member.id, now, by=ctx.author.id)
+                done += 1
+                if index % 50 == 0:
+                    await self.edit_progress(progress, f"Verifying existing members: {index}/{len(todo)}…")
+            summary = f"Verified {done} existing members" + (f", {failed} failed (run it again to retry)" if failed else "") + "."
+            if stopped:
+                summary = f"Stopped after {done} members: {stopped}."
+            await self.edit_progress(progress, summary)
+            await self.log_event(
+                discord.Embed(title="Existing members verified", colour=PASS_COLOUR, description=f"{summary} Started by {ctx.author.mention}.")
+            )
+        finally:
+            self.granting = False
+
+    @staticmethod
+    async def edit_progress(message: discord.Message, text: str):
+        try:
+            await message.edit(content=text)
+        except discord.HTTPException:
+            pass  # Deleted or unreachable: the work goes on, and the log gets the summary.
 
     async def remove_role(self, guild: discord.Guild, user_id: int, reason: str) -> bool:
         member = guild.get_member(user_id)
