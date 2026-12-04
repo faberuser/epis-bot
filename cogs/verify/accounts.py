@@ -1,6 +1,7 @@
 """Game accounts for verified members, on every game server in GAME_SERVERS.
 
-Members create, link, list and delete their game accounts with /account. Each
+Members create, link, list and delete their game accounts with /account, and
+confirm the code SprkLauncher shows with /account verify. Each
 game server allows a few accounts per member (SPRK_DISCORD_MAX_ACCOUNTS there)
 and keeps a deleted account's slot taken for a while. Members who leave the
 Discord server, or are blocked from verification, are suspended on every game
@@ -26,6 +27,9 @@ log = logging.getLogger(__name__)
 PATH = "/cheat/discord"
 LEFT = "Left the Discord server"
 BLOCKED = "Blocked from verification"
+# A game server's reply when it doesn't know a launcher code.
+WRONG_CODE_HINT = "wrong or has expired"
+WRONG_CODE = "That code is wrong or has expired. Check the code SprkLauncher shows, or start again there."
 
 
 class Server:
@@ -262,6 +266,32 @@ class Accounts(commands.Cog):
         picked = await self.pick(interaction, server)
         if picked:
             await interaction.response.send_modal(LinkModal(picked))
+
+    @account.command(name="verify", description="Confirm the code SprkLauncher shows you")
+    @app_commands.describe(code="The code from SprkLauncher, like ABCD-EFGH")
+    async def verify(self, interaction: discord.Interaction, code: app_commands.Range[str, 4, 32]):
+        if not await self.verified(interaction):
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        # The code exists on only one game server; ask each until one knows it.
+        problem = WRONG_CODE
+        for server in self.servers.values():
+            try:
+                data = await server.call("verify", DiscordId=interaction.user.id, Code=code)
+            except GMError as error:
+                if WRONG_CODE_HINT not in str(error):
+                    problem = f"**{server.name}**: {error}"
+                continue
+            username = data["Username"]
+            done = "Created" if data.get("Created") else "Linked"
+            log.info("%s (%s) %s %s on %s with a launcher code", interaction.user, interaction.user.id, done.lower(), username, server.name)
+            await interaction.followup.send(
+                f"{done} `{username}` on **{server.name}**, linked to your Discord account. "
+                "SprkLauncher signs you in now.\n\n" + describe(server, data),
+                ephemeral=True,
+            )
+            return
+        await interaction.followup.send(f"Couldn't confirm the code. {problem}", ephemeral=True)
 
     @account.command(name="list", description="Show your game accounts and free slots")
     async def list_accounts(self, interaction: discord.Interaction):
