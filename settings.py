@@ -85,6 +85,86 @@ def _gm_channel_ids():
     return frozenset(values)
 
 
+class GameServer:
+    """A game server's private GM listener, which the bot manages accounts on."""
+
+    def __init__(self, name, address, key, max_accounts):
+        self.name = name
+        self.address = address
+        self.key = key
+        self.max_accounts = max_accounts
+
+
+def _address(value):
+    value = value.strip().rstrip("/")
+    return value if not value or "://" in value else "http://" + value
+
+
+def _game_servers():
+    default_max = _integer("GAME_MAX_ACCOUNTS", 2, minimum=1, maximum=100)
+    raw = os.getenv("GAME_SERVERS", "").strip()
+    if not raw:
+        # A single GM_SERVER still works for accounts.
+        server, key = _address(os.getenv("GM_SERVER", "")), os.getenv("GM_KEY", "").strip()
+        return [GameServer("Game", server, key, default_max)] if server and key else []
+    hint = (
+        'GAME_SERVERS must be a JSON list like '
+        '[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "...", "max_accounts": 2}]'
+    )
+    try:
+        values = json.loads(raw)
+    except json.JSONDecodeError:
+        raise ValueError(hint) from None
+    servers = []
+    for value in values if isinstance(values, list) else [None]:
+        if not isinstance(value, dict) or not all(
+            isinstance(value.get(field), str) and value[field].strip()
+            for field in ("name", "address", "key")
+        ):
+            raise ValueError(hint)
+        max_accounts = value.get("max_accounts", default_max)
+        if type(max_accounts) is not int or not 1 <= max_accounts <= 100:
+            raise ValueError(f'{value["name"]}: "max_accounts" must be a whole number from 1 to 100')
+        servers.append(
+            GameServer(value["name"].strip()[:50], _address(value["address"]), value["key"].strip(), max_accounts)
+        )
+    if len({server.name.casefold() for server in servers}) != len(servers):
+        raise ValueError("GAME_SERVERS names must be different")
+    return servers
+
+
+def _integer(name, default, *, minimum=0, maximum=None):
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = None
+    if value is None or value < minimum or (maximum is not None and value > maximum):
+        bounds = f"from {minimum} to {maximum}" if maximum is not None else f"of at least {minimum}"
+        raise ValueError(f"{name} must be a whole number {bounds}")
+    return value
+
+
+def _cooldown_hours():
+    raw = os.getenv("VERIFY_COOLDOWN_HOURS", "").strip() or "24,72,168"
+    try:
+        values = [int(value.strip()) for value in raw.split(",")]
+    except ValueError:
+        values = []
+    if not values or any(value < 0 for value in values):
+        raise ValueError(
+            "VERIFY_COOLDOWN_HOURS must be comma-separated whole hours, e.g. 24,72,168"
+        )
+    return values
+
+
+def _project_path(name, default):
+    value = Path(os.getenv(name, "").strip() or default)
+    return value if value.is_absolute() else Path(__file__).resolve().parent / value
+
+
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 PREFIX = _prefixes()
 BEARER_TOKEN = os.getenv("BEARER_TOKEN", "").strip()
@@ -105,3 +185,22 @@ KRE_INVITE = os.getenv("KRE_INVITE", "").strip()
 GM_SERVER = _gm_server()
 GM_KEY = os.getenv("GM_KEY", "").strip()
 GM_CHANNEL_IDS = _gm_channel_ids()
+# New-member verification; a blank guild or role ID disables it.
+VERIFY_GUILD_ID = _integer("VERIFY_GUILD_ID", 0)
+VERIFY_MEMBER_ROLE_ID = _integer("VERIFY_MEMBER_ROLE_ID", 0)
+VERIFY_LOG_CHANNEL_ID = _integer("VERIFY_LOG_CHANNEL_ID", 0)
+VERIFY_ENABLED = bool(VERIFY_GUILD_ID and VERIFY_MEMBER_ROLE_ID)
+# The private question bank: uploaded to the data volume, never committed.
+VERIFY_QUESTIONS_PATH = _project_path(
+    "VERIFY_QUESTIONS_PATH", "data/verify/questions.json"
+)
+VERIFY_ENGLISH_PASS = _integer("VERIFY_ENGLISH_PASS", 60, maximum=100)
+VERIFY_RULES_PASS = _integer("VERIFY_RULES_PASS", 60, maximum=100)
+VERIFY_ENGLISH_QUESTIONS = _integer("VERIFY_ENGLISH_QUESTIONS", 10, minimum=1)
+# 0 asks every rules question in the bank; 10 by default keeps a test short.
+VERIFY_RULES_QUESTIONS = _integer("VERIFY_RULES_QUESTIONS", 10)
+VERIFY_QUESTION_SECONDS = _integer("VERIFY_QUESTION_SECONDS", 30, minimum=10)
+VERIFY_MIN_ACCOUNT_AGE_DAYS = _integer("VERIFY_MIN_ACCOUNT_AGE_DAYS", 30)
+VERIFY_COOLDOWN_HOURS = _cooldown_hours()
+# Game servers whose accounts members create and link through the bot.
+GAME_SERVERS = _game_servers()

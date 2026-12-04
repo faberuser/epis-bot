@@ -1,0 +1,30 @@
+{
+  "english": [
+    {
+      "id": "en-example-1",
+      "question": "EXAMPLE ONLY. Read: \"The shop opens at 9 but closes early on Fridays.\" When might the shop close before its usual time?",
+      "choices": ["On Fridays", "At 9", "Every day", "Never"],
+      "answer": "On Fridays"
+    },
+    {
+      "id": "en-example-2",
+      "question": "EXAMPLE ONLY. Choose the word that best completes the sentence: \"Please ___ the instructions before you ask for help.\"",
+      "choices": ["read", "reads", "reading", "readed"],
+      "answer": "read"
+    }
+  ],
+  "rules": [
+    {
+      "id": "rules-example-1",
+      "question": "EXAMPLE ONLY. Put a code word in one of your rules, then ask for it here. What is the code word in rule 7?",
+      "choices": ["example-word-a", "example-word-b", "example-word-c", "example-word-d"],
+      "answer": "example-word-c"
+    },
+    {
+      "id": "rules-example-2",
+      "question": "EXAMPLE ONLY. Ask about a step of your install guide. Where should you ask for help if the launcher won't start?",
+      "choices": ["Example channel A", "Example channel B", "A moderator's DMs", "Any channel"],
+      "answer": "Example channel A"
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+"""SQLite record of verification passes, failures, cooldowns and attempts per Discord user.
+
+State is keyed by Discord user ID, so leaving and rejoining the server changes nothing.
+"""
+
+import json
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS verify_users (
+    user_id INTEGER PRIMARY KEY,
+    passed_at INTEGER,
+    passed_by INTEGER,
+    failures INTEGER NOT NULL DEFAULT 0,
+    cooldown_until INTEGER,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    left_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS verify_attempts (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    result TEXT NOT NULL DEFAULT 'in_progress',
+    english_score INTEGER,
+    english_total INTEGER,
+    rules_score INTEGER,
+    rules_total INTEGER,
+    detail TEXT
+);
+CREATE INDEX IF NOT EXISTS verify_attempts_user ON verify_attempts (user_id, started_at);
+"""
+
+
+class VerifyStore:
+    def __init__(self, path):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        with self.db:
+            self.db.executescript(SCHEMA)
+
+    def close(self):
+        self.db.close()
+
+    def _ensure(self, user_id):
+        self.db.execute("INSERT OR IGNORE INTO verify_users (user_id) VALUES (?)", (user_id,))
+
+    def user(self, user_id) -> dict | None:
+        row = self.db.execute("SELECT * FROM verify_users WHERE user_id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def attempts(self, user_id, limit=5) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM verify_attempts WHERE user_id = ? ORDER BY started_at DESC, id DESC LIMIT ?",
+            (user_id, limit),
+        )
+        return [dict(row) for row in rows]
+
+    def start_attempt(self, user_id, now) -> int:
+        with self.db:
+            cursor = self.db.execute(
+                "INSERT INTO verify_attempts (user_id, started_at) VALUES (?, ?)", (user_id, now)
+            )
+        return cursor.lastrowid or 0
+
+    def finish_attempt(self, attempt_id, now, result, english, rules, detail):
+        """english and rules are (score, total); rules is None when the test stopped before it."""
+        rules_score, rules_total = rules if rules else (None, None)
+        with self.db:
+            self.db.execute(
+                "UPDATE verify_attempts SET finished_at = ?, result = ?, english_score = ?,"
+                " english_total = ?, rules_score = ?, rules_total = ?, detail = ? WHERE id = ?",
+                (now, result, *english, rules_score, rules_total, json.dumps(detail), attempt_id),
+            )
+
+    def interrupt_unfinished(self) -> int:
+        """Close attempts a restart cut off; they don't count as failures."""
+        with self.db:
+            cursor = self.db.execute(
+                "UPDATE verify_attempts SET result = 'interrupted' WHERE result = 'in_progress'"
+            )
+        return cursor.rowcount
+
+    def record_pass(self, user_id, now, by=None):
+        with self.db:
+            self._ensure(user_id)
+            self.db.execute(
+                "UPDATE verify_users SET passed_at = ?, passed_by = ?, cooldown_until = NULL"
+                " WHERE user_id = ?",
+                (now, by, user_id),
+            )
+
+    def record_failure(self, user_id, now, cooldown_hours: list[int]) -> int:
+        """Count a failure and return when the member may try again (Unix time)."""
+        with self.db:
+            self._ensure(user_id)
+            (failures,) = self.db.execute(
+                "SELECT failures FROM verify_users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            failures += 1
+            until = now + 3600 * cooldown_hours[min(failures, len(cooldown_hours)) - 1]
+            self.db.execute(
+                "UPDATE verify_users SET failures = ?, cooldown_until = ? WHERE user_id = ?",
+                (failures, until, user_id),
+            )
+        return until
+
+    def revoke(self, user_id):
+        with self.db:
+            self.db.execute(
+                "UPDATE verify_users SET passed_at = NULL, passed_by = NULL WHERE user_id = ?",
+                (user_id,),
+            )
+
+    def reset(self, user_id):
+        """Clear failures, cooldown and block so the member can test now; a pass stays."""
+        with self.db:
+            self.db.execute(
+                "UPDATE verify_users SET failures = 0, cooldown_until = NULL, blocked = 0"
+                " WHERE user_id = ?",
+                (user_id,),
+            )
+
+    def block(self, user_id):
+        with self.db:
+            self._ensure(user_id)
+            self.db.execute(
+                "UPDATE verify_users SET blocked = 1, passed_at = NULL, passed_by = NULL"
+                " WHERE user_id = ?",
+                (user_id,),
+            )
+
+    def set_left(self, user_id, left_at):
+        """Mark a known member as gone (a time) or back (None)."""
+        with self.db:
+            self.db.execute(
+                "UPDATE verify_users SET left_at = ? WHERE user_id = ?", (left_at, user_id)
+            )

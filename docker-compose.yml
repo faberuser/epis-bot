@@ -22,14 +22,26 @@ services:
       GM_SERVER: ${GM_SERVER:-}
       GM_KEY: ${GM_KEY:-}
       GM_CHANNEL_IDS: ${GM_CHANNEL_IDS:-}
+      VERIFY_GUILD_ID: ${VERIFY_GUILD_ID:-}
+      VERIFY_MEMBER_ROLE_ID: ${VERIFY_MEMBER_ROLE_ID:-}
+      VERIFY_LOG_CHANNEL_ID: ${VERIFY_LOG_CHANNEL_ID:-}
+      VERIFY_QUESTIONS_PATH: ${VERIFY_QUESTIONS_PATH:-}
+      VERIFY_ENGLISH_PASS: ${VERIFY_ENGLISH_PASS:-}
+      VERIFY_RULES_PASS: ${VERIFY_RULES_PASS:-}
+      VERIFY_ENGLISH_QUESTIONS: ${VERIFY_ENGLISH_QUESTIONS:-}
+      VERIFY_RULES_QUESTIONS: ${VERIFY_RULES_QUESTIONS:-}
+      VERIFY_QUESTION_SECONDS: ${VERIFY_QUESTION_SECONDS:-}
+      VERIFY_MIN_ACCOUNT_AGE_DAYS: ${VERIFY_MIN_ACCOUNT_AGE_DAYS:-}
+      VERIFY_COOLDOWN_HOURS: ${VERIFY_COOLDOWN_HOURS:-}
+      GAME_SERVERS: ${GAME_SERVERS:-}
+      GAME_MAX_ACCOUNTS: ${GAME_MAX_ACCOUNTS:-2}
     volumes:
-      - bot-data:/app/data
+      # Host folder for runtime data, including the private verification bank at
+      # data/verify/questions.json. Must be owned by the bot's user: chown -R 10001:10001
+      - ${BOT_DATA_DIR:-/root/epis-bot/data}:/app/data
     stop_grace_period: 30s
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
-
-volumes:
-  bot-data:

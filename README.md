@@ -12,6 +12,8 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - King's Raid Guide from KR Encyclopedia (the bot need to be in the server).
 - Softcap and other things.
 - GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss.
+- New-member verification: a timed English test and a rules/install quiz before members see the server.
+- Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`.
 
 ## Installations
 
@@ -50,3 +52,82 @@ All settings come from environment variables. For local development, `settings.p
 | `GM_SERVER`              | sprk private admin listener as `host:port` or URL, e.g. `192.168.1.27:8082`. Not the game port or Cloudflare hostname. Blank disables GM commands.                     |
 | `GM_KEY`                 | GM administrator key (`SPRK_GM_KEY` for `gm.py`). Blank disables GM commands.                                                                                          |
 | `GM_CHANNEL_IDS`         | Comma-separated channel IDs where `gm` commands run, e.g. `123456789012345678,234567890123456789`. Blank disables GM commands.                                         |
+| `VERIFY_GUILD_ID`        | Server where new members must pass verification. Blank disables it.                                                                                                    |
+| `VERIFY_MEMBER_ROLE_ID`  | Role given on passing; every channel except the verification channel should need it. Blank disables verification.                                                    |
+| `VERIFY_LOG_CHANNEL_ID`  | Optional channel for pass/fail reports with scores and answer times. Blank disables reports.                                                                           |
+| `VERIFY_QUESTIONS_PATH`  | Private question bank, defaults to `data/verify/questions.json`. Never commit it; see [New-member verification](#new-member-verification).                            |
+| `VERIFY_ENGLISH_PASS`    | Pass mark for the English part, in percent; defaults to `60`.                                                                                                          |
+| `VERIFY_RULES_PASS`      | Pass mark for the rules and install part, in percent; defaults to `60`.                                                                                                |
+| `VERIFY_ENGLISH_QUESTIONS` | English questions per test, drawn at random from the bank; defaults to `10`.                                                                                         |
+| `VERIFY_RULES_QUESTIONS` | Rules questions per test, drawn at random; defaults to `10`, and `0` asks all of them.                                                                                                          |
+| `VERIFY_QUESTION_SECONDS` | Time for each question, at least `10`; defaults to `30`.                                                                                                              |
+| `VERIFY_MIN_ACCOUNT_AGE_DAYS` | Minimum Discord account age before testing; defaults to `30`.                                                                                                     |
+| `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
+| `GAME_SERVERS`           | JSON list of game servers for `/account`, e.g. `[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]`: each server's private GM listener and `SPRK_GM_KEY`, plus an optional `"max_accounts"`: accounts per member on that server. Blank uses `GM_SERVER` and `GM_KEY` as one server. Needs verification. |
+| `GAME_MAX_ACCOUNTS`      | Game accounts per member on servers whose `GAME_SERVERS` entry has no `"max_accounts"`. Default 2. |
+
+## New-member verification
+
+Members press **Start verification** in the verification channel and answer in private messages only they can see: English questions first, then questions about the server rules and install guide. Each question is timed, and the answer order is shuffled. Passing both parts gives the member role. Failing shows only the scores, never which answers were wrong, and starts a cooldown that grows with each failure. Passes, cooldowns and blocks are kept per Discord account, so leaving and rejoining changes nothing; a member who passed gets the role back on rejoining.
+
+### Setup
+
+1. In the [Developer Portal](https://discord.com/developers/applications), enable **Server Members Intent** for the bot. The bot asks for it once verification is configured and won't connect without it.
+2. Give the bot **Manage Roles** and move its role above the member role.
+3. Make every channel except the verification channel (and, if members should read them first, the rules and install channels) require the member role. Setting the server's verification level to **Highest** (verified phone number) also makes alternative accounts costlier.
+4. Set `VERIFY_GUILD_ID`, `VERIFY_MEMBER_ROLE_ID` and optionally `VERIFY_LOG_CHANNEL_ID`, then restart.
+5. Upload the question bank (below), then run `verify panel` in the verification channel.
+
+### The question bank
+
+The questions and answers are private: they are not in this repository or the Docker image (which copies only the files `.dockerignore` lists), so testers can't look them up. Write the bank following [verify-questions.example.json](verify-questions.example.json): an `english` list and a `rules` list, each question with a unique `id`, the `question`, 2 to 5 `choices`, and the `answer`, written as one of the choices (capitals don't matter). An optional `source` is shown under the question as a credit line, e.g. `Text: Simple English Wikipedia, CC BY-SA 4.0` for adapted Wikipedia passages. Keep your copy at `data/verify/questions.json`, which Git ignores.
+
+With the Docker deployment, put it on the host at `/root/epis-bot/data/verify/questions.json` (the bot's data folder, see [Docker data folder](#docker-data-folder)), readable by the bot's user:
+
+```sh
+scp questions.json root@<host>:/root/epis-bot/data/verify/questions.json
+ssh root@<host> 'chown 10001:10001 /root/epis-bot/data/verify/questions.json && chmod 600 /root/epis-bot/data/verify/questions.json'
+```
+
+Then run `verify reload` in the server; no restart is needed. If the file is invalid, the bot says why and keeps using the questions it loaded before.
+
+### Moderator commands
+
+Members with Manage Roles in the verification server can use `verify panel`, `verify status <user>`, `verify pass <member>`, `verify revoke <member>`, `verify reset <user>` (clear failures, cooldown and block), `verify block <user>` and `verify reload`. Records are kept in `data/verify/state.sqlite3`.
+
+When turning verification on in a server that already has members, run `verify grant-existing` once: it shows how many members would get the role, and with `confirm: True` gives it to everyone already there (not bots or blocked users) and records them as verified. It respects Discord's rate limits, so a few thousand members take a while; progress is posted in the channel. Run it again to retry anyone it missed.
+
+## Game accounts
+
+Verified members (with the member role) manage their sprk accounts with slash commands; everything they see is private to them:
+
+- `/account create <server>` and `/account link <server>` open a form for a username and password. Creating works while public registration is closed; linking needs the account's password.
+- `/account verify <code>` confirms the code SprkLauncher shows when a game server has `SPRK_DISCORD_CHECKS=1`: signing up in the launcher, or signing in with a newer account that isn't linked yet. It creates or links that account for the member, and the launcher then signs in by itself. The bot tries each server in `GAME_SERVERS` until one knows the code. Players with an old account can also link it by choice with the launcher's **Link to Discord** button, which shows the same kind of code.
+- `/account list` shows their accounts on every server, free slots, and when a deleted account's slot frees up.
+- `/account delete <server> <username>` deletes an account and its save after a confirmation.
+
+Each game server allows `max_accounts` accounts per member (default `GAME_MAX_ACCOUNTS`, 2) and holds a deleted account's slot for `SPRK_DISCORD_SLOT_HOLD_DAYS` (default 7); servers count separately. Members who leave the Discord server, or are blocked with `verify block`, are suspended on every server and unsuspended when they return; the bot also re-checks every 30 minutes, for changes it missed while offline.
+
+Suspensions and missing links only refuse logins once a game server runs with `SPRK_DISCORD_CHECKS=1`. Only new players need a link: accounts that already existed when the server first ran this feature never do (they can still link, and are then suspended like anyone else if they leave). `/account-admin status` shows both counts.
+
+Moderators (Manage Roles) have `/account-admin`: `list <user>`, `whois <server> <username>`, `exempt <server> <username> <reason>` for moderator and test accounts that should skip the Discord checks, `unexempt`, and `status`.
+
+These are slash commands only: after deploying, the bot owner runs `sync guild` (or `sync global`) once so Discord shows them.
+
+## Docker data folder
+
+`docker-compose.yml` mounts the host folder `/root/epis-bot/data` (override with `BOT_DATA_DIR`) at `/app/data`. It holds the log, prefixes, announcement state and the verification bank and records. The bot runs as user `10001`, so create the folder with that owner before the first start:
+
+```sh
+mkdir -p /root/epis-bot/data/verify
+chown -R 10001:10001 /root/epis-bot/data
+```
+
+Earlier versions kept this data in the named volume `bot-data`. Copy it over before switching, or the bot loses its prefixes and may announce old Steam, X and GitHub posts again. Stop the stack, find the volume (Portainer prefixes the stack name, e.g. `epis-bot_bot-data`), then:
+
+```sh
+docker volume ls | grep bot-data
+docker run --rm -v <stack>_bot-data:/from -v /root/epis-bot/data:/to alpine sh -c 'cp -a /from/. /to/ && chown -R 10001:10001 /to'
+```
+
+Deploy the updated stack, check the bot, then remove the old volume with `docker volume rm <stack>_bot-data`.
