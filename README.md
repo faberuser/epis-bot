@@ -99,7 +99,7 @@ Members with Manage Roles in the verification server can use `verify panel`, `ve
 Verified members (with the member role) manage their sprk accounts with slash commands; everything they see is private to them:
 
 - `/account create <server>` and `/account link <server>` open a form for a username and password. Creating works while public registration is closed; linking needs the account's password.
-- `/account verify <code>` confirms the code SprkLauncher shows when a game server has `SPRK_DISCORD_CHECKS=1`: signing up in the launcher, or signing in with a newer account that isn't linked yet. It creates or links that account for the member, and the launcher then signs in by itself. The bot tries each server in `GAME_SERVERS` until one knows the code.
+- `/account verify <code>` confirms the code SprkLauncher shows when a game server has `SPRK_DISCORD_CHECKS=1`: signing up in the launcher, or signing in with a newer account that isn't linked yet. It creates or links that account for the member, and the launcher then signs in by itself. The bot tries each server in `GAME_SERVERS` until one knows the code. Players with an old account can also link it by choice with the launcher's **Link to Discord** button, which shows the same kind of code.
 - `/account list` shows their accounts on every server, free slots, and when a deleted account's slot frees up.
 - `/account delete <server> <username>` deletes an account and its save after a confirmation.
 
