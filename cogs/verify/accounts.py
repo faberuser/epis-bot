@@ -1,0 +1,439 @@
+"""Game accounts for verified members, on every game server in GAME_SERVERS.
+
+Members create, link, list and delete their game accounts with /account. Each
+game server allows a few accounts per member (SPRK_DISCORD_MAX_ACCOUNTS there)
+and keeps a deleted account's slot taken for a while. Members who leave the
+Discord server, or are blocked from verification, are suspended on every game
+server and unsuspended when they return; a periodic sync catches anything
+missed while the bot was offline. Whether a suspension or a missing link
+actually refuses logins is each game server's SPRK_DISCORD_CHECKS switch.
+"""
+
+import asyncio
+import logging
+
+import discord
+from discord import app_commands
+from discord.ext import commands, tasks
+
+import settings
+
+from ..utils.gm_api import GMClient, GMError
+
+log = logging.getLogger(__name__)
+
+PATH = "/cheat/discord"
+LEFT = "Left the Discord server"
+BLOCKED = "Blocked from verification"
+
+
+class Server:
+    def __init__(self, config: settings.GameServer):
+        self.name = config.name
+        self.api = GMClient(config.address, config.key)
+
+    async def call(self, action: str, **fields) -> dict:
+        return await self.api.post(PATH, {"Action": action, **fields})
+
+
+def describe(server: Server, data: dict) -> str:
+    """A member's accounts on one server, for an embed or message."""
+    lines = [f"**{server.name}**: {data['Used']} of {data['Max']} account slots used"]
+    for account in data["Accounts"]:
+        state = (
+            f"plays as **{discord.utils.escape_markdown(account['Nick'])}**"
+            if account.get("Nick")
+            else "not played yet"
+        )
+        if account.get("Banned"):
+            state += ", banned"
+        lines.append(f"• `{account['Username']}`: {state}")
+    for hold in data["Holds"]:
+        lines.append(
+            f"• slot of deleted `{hold['Username']}`: frees up <t:{hold['ReleasedAt']}:R>"
+        )
+    if not data["Accounts"] and not data["Holds"]:
+        lines.append("No accounts yet.")
+    if data.get("SuspendedAt"):
+        lines.append(f"Suspended: {data.get('SuspendReason') or 'no reason given'}")
+    return "\n".join(lines)
+
+
+class CreateModal(discord.ui.Modal, title="Create a game account"):
+    username = discord.ui.TextInput(
+        label="Username", min_length=3, max_length=32, placeholder="Letters, numbers, _ or -"
+    )
+    password = discord.ui.TextInput(
+        label="Password", min_length=8, max_length=128, placeholder="At least 8 characters"
+    )
+    confirm = discord.ui.TextInput(label="Password again", min_length=8, max_length=128)
+
+    def __init__(self, server: Server):
+        super().__init__()
+        self.server = server
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if self.password.value != self.confirm.value:
+            await interaction.response.send_message(
+                "The two passwords don't match. Run the command again.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        username = self.username.value.strip().lower()
+        try:
+            data = await self.server.call(
+                "create",
+                DiscordId=interaction.user.id,
+                Username=username,
+                Password=self.password.value,
+            )
+        except GMError as error:
+            await interaction.followup.send(f"Couldn't create the account: {error}", ephemeral=True)
+            return
+        log.info("%s (%s) created %s on %s", interaction.user, interaction.user.id, username, self.server.name)
+        await interaction.followup.send(
+            f"Created `{username}` on **{self.server.name}**. Sign in with it in SprkLauncher.\n\n"
+            + describe(self.server, data),
+            ephemeral=True,
+        )
+
+
+class LinkModal(discord.ui.Modal, title="Link an existing game account"):
+    username = discord.ui.TextInput(label="Username", min_length=3, max_length=32)
+    password = discord.ui.TextInput(label="Password", min_length=8, max_length=128)
+
+    def __init__(self, server: Server):
+        super().__init__()
+        self.server = server
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        username = self.username.value.strip().lower()
+        try:
+            data = await self.server.call(
+                "link",
+                DiscordId=interaction.user.id,
+                Username=username,
+                Password=self.password.value,
+            )
+        except GMError as error:
+            await interaction.followup.send(f"Couldn't link the account: {error}", ephemeral=True)
+            return
+        log.info("%s (%s) linked %s on %s", interaction.user, interaction.user.id, username, self.server.name)
+        await interaction.followup.send(
+            f"Linked `{username}` on **{self.server.name}** to your Discord account.\n\n"
+            + describe(self.server, data),
+            ephemeral=True,
+        )
+
+
+class ConfirmDelete(discord.ui.View):
+    def __init__(self, server: Server, username: str):
+        super().__init__(timeout=60)
+        self.server = server
+        self.username = username
+
+    @discord.ui.button(label="Delete forever", style=discord.ButtonStyle.danger)
+    async def delete(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="Deleting...", view=None)
+        try:
+            data = await self.server.call(
+                "delete", DiscordId=interaction.user.id, Username=self.username
+            )
+        except GMError as error:
+            await interaction.edit_original_response(
+                content=f"Couldn't delete `{self.username}`: {error}"
+            )
+            return
+        log.info("%s (%s) deleted %s on %s", interaction.user, interaction.user.id, self.username, self.server.name)
+        await interaction.edit_original_response(
+            content=f"Deleted `{self.username}` on **{self.server.name}**.\n\n"
+            + describe(self.server, data)
+        )
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="Nothing was deleted.", view=None)
+
+
+class Accounts(commands.Cog):
+    account = app_commands.Group(
+        name="account", description="Your game accounts", guild_only=True
+    )
+    admin = app_commands.Group(
+        name="account-admin",
+        description="Moderator tools for members' game accounts",
+        guild_only=True,
+        default_permissions=discord.Permissions(manage_roles=True),
+    )
+
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self.servers = {config.name.casefold(): Server(config) for config in settings.GAME_SERVERS}
+
+    async def cog_load(self):
+        self.sync.start()
+
+    async def cog_unload(self):
+        self.sync.cancel()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.guild is not None and interaction.guild.id == settings.VERIFY_GUILD_ID
+
+    # Helpers
+
+    def names(self) -> str:
+        return ", ".join(server.name for server in self.servers.values())
+
+    async def pick(self, interaction: discord.Interaction, name: str) -> Server | None:
+        server = self.servers.get(name.strip().casefold())
+        if server is None:
+            await interaction.response.send_message(
+                f"Unknown server. Choose one of: {self.names()}.", ephemeral=True
+            )
+        return server
+
+    async def verified(self, interaction: discord.Interaction) -> bool:
+        member = interaction.user
+        role = interaction.guild.get_role(settings.VERIFY_MEMBER_ROLE_ID) if interaction.guild else None
+        if isinstance(member, discord.Member) and role is not None and role in member.roles:
+            return True
+        await interaction.response.send_message(
+            "Pass verification first; then you can manage game accounts.", ephemeral=True
+        )
+        return False
+
+    async def server_names(self, interaction: discord.Interaction, current: str):
+        return [
+            app_commands.Choice(name=server.name, value=server.name)
+            for server in self.servers.values()
+            if current.casefold() in server.name.casefold()
+        ][:25]
+
+    async def overview(self, user_id: int) -> str:
+        async def one(server: Server) -> str:
+            try:
+                return describe(server, await server.call("list", DiscordId=user_id))
+            except GMError as error:
+                return f"**{server.name}**: couldn't check ({error})"
+
+        return "\n\n".join(await asyncio.gather(*(one(s) for s in self.servers.values())))
+
+    def blocked(self, user_id: int) -> bool:
+        verification = self.bot.get_cog("Verification")
+        record = verification.store.user(user_id) if verification else None  # type: ignore[attr-defined]
+        return bool(record and record["blocked"])
+
+    async def set_suspended(self, user_id: int, suspended: bool, reason: str = LEFT):
+        """Suspend or unsuspend a member on every game server."""
+        for server in self.servers.values():
+            try:
+                if suspended:
+                    await server.call("suspend", DiscordId=user_id, Reason=reason)
+                else:
+                    await server.call("unsuspend", DiscordId=user_id)
+            except GMError as error:
+                log.warning(
+                    "Could not %s %s on %s: %s",
+                    "suspend" if suspended else "unsuspend", user_id, server.name, error,
+                )
+
+    # Member commands
+
+    @account.command(name="create", description="Create a game account linked to your Discord account")
+    @app_commands.describe(server="The game server to create it on")
+    @app_commands.autocomplete(server=server_names)
+    async def create(self, interaction: discord.Interaction, server: str):
+        if not await self.verified(interaction):
+            return
+        picked = await self.pick(interaction, server)
+        if picked:
+            await interaction.response.send_modal(CreateModal(picked))
+
+    @account.command(name="link", description="Link a game account you already have to your Discord account")
+    @app_commands.describe(server="The game server the account is on")
+    @app_commands.autocomplete(server=server_names)
+    async def link(self, interaction: discord.Interaction, server: str):
+        if not await self.verified(interaction):
+            return
+        picked = await self.pick(interaction, server)
+        if picked:
+            await interaction.response.send_modal(LinkModal(picked))
+
+    @account.command(name="list", description="Show your game accounts and free slots")
+    async def list_accounts(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.followup.send(await self.overview(interaction.user.id), ephemeral=True)
+
+    @account.command(name="delete", description="Permanently delete one of your game accounts")
+    @app_commands.describe(server="The game server the account is on", username="The account's username")
+    @app_commands.autocomplete(server=server_names)
+    async def delete(self, interaction: discord.Interaction, server: str, username: str):
+        if not await self.verified(interaction):
+            return
+        picked = await self.pick(interaction, server)
+        if not picked:
+            return
+        username = username.strip().lower()
+        await interaction.response.send_message(
+            f"Delete `{username}` on **{picked.name}**? Its game save is deleted permanently, "
+            "and its slot stays taken for a few days.",
+            view=ConfirmDelete(picked, username),
+            ephemeral=True,
+        )
+
+    @delete.autocomplete("username")
+    async def delete_usernames(self, interaction: discord.Interaction, current: str):
+        server = self.servers.get(str(getattr(interaction.namespace, "server", "")).casefold())
+        if server is None:
+            return []
+        try:
+            data = await server.call("list", DiscordId=interaction.user.id)
+        except GMError:
+            return []
+        return [
+            app_commands.Choice(name=account["Username"], value=account["Username"])
+            for account in data["Accounts"]
+            if current.casefold() in account["Username"]
+        ][:25]
+
+    # Moderator commands
+
+    @admin.command(name="list", description="Show a member's game accounts on every server")
+    async def admin_list(self, interaction: discord.Interaction, user: discord.User):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.followup.send(
+            f"{user.mention} (`{user.id}`)\n\n" + await self.overview(user.id),
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @admin.command(name="whois", description="Find the Discord member who owns a game account")
+    @app_commands.describe(server="The game server", username="The account's username")
+    @app_commands.autocomplete(server=server_names)
+    async def whois(self, interaction: discord.Interaction, server: str, username: str):
+        picked = await self.pick(interaction, server)
+        if not picked:
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            data = await picked.call("whois", Username=username.strip().lower())
+        except GMError as error:
+            await interaction.followup.send(f"Couldn't look it up: {error}", ephemeral=True)
+            return
+        owner = f"<@{data['DiscordId']}> (`{data['DiscordId']}`)" if data.get("DiscordId") else "not linked"
+        lines = [
+            f"`{data['Username']}` on **{picked.name}**",
+            f"Discord: {owner}",
+            f"In game: {discord.utils.escape_markdown(data['Nick'])} (account {data['AccountId']})"
+            if data.get("AccountId")
+            else "In game: not played yet",
+        ]
+        if data.get("Exempt"):
+            lines.append(f"Exempt from Discord checks: {data.get('ExemptReason')}")
+        await interaction.followup.send(
+            "\n".join(lines), ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        )
+
+    @admin.command(name="exempt", description="Let a game account skip the Discord checks (mods, testers)")
+    @app_commands.describe(server="The game server", username="The account's username", reason="Why")
+    @app_commands.autocomplete(server=server_names)
+    async def exempt(self, interaction: discord.Interaction, server: str, username: str, reason: str):
+        picked = await self.pick(interaction, server)
+        if not picked:
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            data = await picked.call("exempt", Username=username.strip().lower(), Reason=reason)
+        except GMError as error:
+            await interaction.followup.send(f"Couldn't exempt it: {error}", ephemeral=True)
+            return
+        log.info("%s exempted %s on %s: %s", interaction.user, data["Username"], picked.name, reason)
+        await interaction.followup.send(
+            f"`{data['Username']}` on **{picked.name}** now skips the Discord checks.", ephemeral=True
+        )
+
+    @admin.command(name="unexempt", description="Make a game account pass the Discord checks again")
+    @app_commands.describe(server="The game server", username="The account's username")
+    @app_commands.autocomplete(server=server_names)
+    async def unexempt(self, interaction: discord.Interaction, server: str, username: str):
+        picked = await self.pick(interaction, server)
+        if not picked:
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            data = await picked.call("unexempt", Username=username.strip().lower())
+        except GMError as error:
+            await interaction.followup.send(f"Couldn't change it: {error}", ephemeral=True)
+            return
+        await interaction.followup.send(
+            f"`{data['Username']}` on **{picked.name}** "
+            + ("no longer skips the Discord checks." if data.get("WasExempt") else "wasn't exempt."),
+            ephemeral=True,
+        )
+
+    @admin.command(name="status", description="Show each game server's Discord settings")
+    async def status(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        lines = []
+        for server in self.servers.values():
+            try:
+                data = await server.call("policy")
+            except GMError as error:
+                lines.append(f"**{server.name}**: couldn't check ({error})")
+                continue
+            lines.append(
+                f"**{server.name}**: login checks **{'on' if data['Checks'] else 'off'}**, "
+                f"{data['Max']} accounts per member, deleted slots held {data['HoldDays']} days, "
+                f"{data['Unlinked']} accounts neither linked nor exempt"
+            )
+        await interaction.followup.send("\n".join(lines), ephemeral=True)
+
+    # Leaving and returning
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member):
+        if member.guild.id == settings.VERIFY_GUILD_ID:
+            await self.set_suspended(member.id, True, LEFT)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        if member.guild.id == settings.VERIFY_GUILD_ID and not self.blocked(member.id):
+            await self.set_suspended(member.id, False)
+
+    @tasks.loop(minutes=30)
+    async def sync(self):
+        """Match suspensions to who is in the Discord server, for missed events."""
+        guild = self.bot.get_guild(settings.VERIFY_GUILD_ID)
+        if guild is None or not guild.chunked:
+            return  # Without the full member list, everyone would look gone.
+        for server in self.servers.values():
+            try:
+                members = (await server.call("members"))["Members"]
+            except GMError as error:
+                log.warning("Could not sync Discord members with %s: %s", server.name, error)
+                continue
+            for known in members:
+                user_id = int(known["DiscordId"])
+                present = guild.get_member(user_id) is not None
+                blocked = self.blocked(user_id)
+                try:
+                    if (not present or blocked) and not known["SuspendedAt"]:
+                        await server.call("suspend", DiscordId=user_id, Reason=BLOCKED if present else LEFT)
+                    elif present and not blocked and known["SuspendedAt"]:
+                        await server.call("unsuspend", DiscordId=user_id)
+                except GMError as error:
+                    log.warning("Could not sync %s on %s: %s", user_id, server.name, error)
+
+    @sync.before_loop
+    async def before_sync(self):
+        await self.bot.wait_until_ready()
+
+
+async def setup(bot):
+    if not (settings.VERIFY_ENABLED and settings.GAME_SERVERS):
+        log.info("Game accounts disabled; set verification and GAME_SERVERS (or GM_SERVER and GM_KEY).")
+        return
+    await bot.add_cog(Accounts(bot))

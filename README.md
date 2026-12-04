@@ -13,6 +13,7 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - Softcap and other things.
 - GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss.
 - New-member verification: a timed English test and a rules/install quiz before members see the server.
+- Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`.
 
 ## Installations
 
@@ -62,6 +63,7 @@ All settings come from environment variables. For local development, `settings.p
 | `VERIFY_QUESTION_SECONDS` | Time for each question, at least `10`; defaults to `30`.                                                                                                              |
 | `VERIFY_MIN_ACCOUNT_AGE_DAYS` | Minimum Discord account age before testing; defaults to `30`.                                                                                                     |
 | `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
+| `GAME_SERVERS`           | JSON list of game servers for `/account`, e.g. `[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]`: each server's private GM listener and `SPRK_GM_KEY`. Blank uses `GM_SERVER` and `GM_KEY` as one server. Needs verification. |
 
 ## New-member verification
 
@@ -91,6 +93,22 @@ Then run `verify reload` in the server; no restart is needed. If the file is inv
 ### Moderator commands
 
 Members with Manage Roles in the verification server can use `verify panel`, `verify status <user>`, `verify pass <member>`, `verify revoke <member>`, `verify reset <user>` (clear failures, cooldown and block), `verify block <user>` and `verify reload`. Records are kept in `data/verify/state.sqlite3`.
+
+## Game accounts
+
+Verified members (with the member role) manage their sprk accounts with slash commands; everything they see is private to them:
+
+- `/account create <server>` and `/account link <server>` open a form for a username and password. Creating works while public registration is closed; linking needs the account's password.
+- `/account list` shows their accounts on every server, free slots, and when a deleted account's slot frees up.
+- `/account delete <server> <username>` deletes an account and its save after a confirmation.
+
+Each game server allows `SPRK_DISCORD_MAX_ACCOUNTS` accounts per member (default 4) and holds a deleted account's slot for `SPRK_DISCORD_SLOT_HOLD_DAYS` (default 7); servers count separately. Members who leave the Discord server, or are blocked with `verify block`, are suspended on every server and unsuspended when they return; the bot also re-checks every 30 minutes, for changes it missed while offline.
+
+Suspensions and missing links only refuse logins once a game server runs with `SPRK_DISCORD_CHECKS=1`. Until then, members can link at their own pace. Before turning it on, `/account-admin status` shows how many accounts on each server are neither linked nor exempt.
+
+Moderators (Manage Roles) have `/account-admin`: `list <user>`, `whois <server> <username>`, `exempt <server> <username> <reason>` for moderator and test accounts that should skip the Discord checks, `unexempt`, and `status`.
+
+These are slash commands only: after deploying, the bot owner runs `sync guild` (or `sync global`) once so Discord shows them.
 
 ## Docker data folder
 

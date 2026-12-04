@@ -85,6 +85,49 @@ def _gm_channel_ids():
     return frozenset(values)
 
 
+class GameServer:
+    """A game server's private GM listener, which the bot manages accounts on."""
+
+    def __init__(self, name, address, key):
+        self.name = name
+        self.address = address
+        self.key = key
+
+
+def _address(value):
+    value = value.strip().rstrip("/")
+    return value if not value or "://" in value else "http://" + value
+
+
+def _game_servers():
+    raw = os.getenv("GAME_SERVERS", "").strip()
+    if not raw:
+        # A single GM_SERVER still works for accounts.
+        server, key = _address(os.getenv("GM_SERVER", "")), os.getenv("GM_KEY", "").strip()
+        return [GameServer("Game", server, key)] if server and key else []
+    hint = (
+        'GAME_SERVERS must be a JSON list like '
+        '[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]'
+    )
+    try:
+        values = json.loads(raw)
+    except json.JSONDecodeError:
+        raise ValueError(hint) from None
+    servers = []
+    for value in values if isinstance(values, list) else [None]:
+        if not isinstance(value, dict) or not all(
+            isinstance(value.get(field), str) and value[field].strip()
+            for field in ("name", "address", "key")
+        ):
+            raise ValueError(hint)
+        servers.append(
+            GameServer(value["name"].strip()[:50], _address(value["address"]), value["key"].strip())
+        )
+    if len({server.name.casefold() for server in servers}) != len(servers):
+        raise ValueError("GAME_SERVERS names must be different")
+    return servers
+
+
 def _integer(name, default, *, minimum=0, maximum=None):
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -154,3 +197,5 @@ VERIFY_RULES_QUESTIONS = _integer("VERIFY_RULES_QUESTIONS", 10)
 VERIFY_QUESTION_SECONDS = _integer("VERIFY_QUESTION_SECONDS", 30, minimum=10)
 VERIFY_MIN_ACCOUNT_AGE_DAYS = _integer("VERIFY_MIN_ACCOUNT_AGE_DAYS", 30)
 VERIFY_COOLDOWN_HOURS = _cooldown_hours()
+# Game servers whose accounts members create and link through the bot.
+GAME_SERVERS = _game_servers()

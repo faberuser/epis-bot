@@ -460,7 +460,7 @@ class Verification(commands.Cog):
             f"`{prefix}verify pass <member>` — verify a member without the test\n"
             f"`{prefix}verify revoke <member>` — remove a pass and the role; they can test again\n"
             f"`{prefix}verify reset <user>` — clear failures, cooldown and block\n"
-            f"`{prefix}verify block <user>` — remove the role and stop them from testing\n"
+            f"`{prefix}verify block <user>` — remove the role, stop them from testing and suspend their game accounts\n"
             f"`{prefix}verify reload` — reload the question bank after uploading it",
             ephemeral=True,
         )
@@ -563,6 +563,9 @@ class Verification(commands.Cog):
     @verify.command(name="reset", description="Clear a user's failures, cooldown and block")
     async def reset(self, ctx, user: discord.User):
         self.store.reset(user.id)
+        accounts = self.bot.get_cog("Accounts")
+        if accounts is not None and ctx.guild.get_member(user.id) is not None:
+            await accounts.set_suspended(user.id, False)  # type: ignore[attr-defined]
         await ctx.send(
             f"{user.mention} can take the test again now.",
             ephemeral=True,
@@ -576,6 +579,9 @@ class Verification(commands.Cog):
         if session is not None and session.view is not None:
             session.view.stop()
         removed = await self.remove_role(ctx.guild, user.id, f"Verification blocked by {ctx.author}")
+        accounts = self.bot.get_cog("Accounts")
+        if accounts is not None:
+            await accounts.set_suspended(user.id, True, "Blocked from verification")  # type: ignore[attr-defined]
         await ctx.send(
             f"Blocked {user.mention} from verification."
             + ("" if removed else " I couldn't remove the role; check the bot's role position."),

@@ -36,15 +36,25 @@ class GMClient:
         except (aiohttp.ClientError, TimeoutError) as error:
             log.warning("GM request %s failed: %r", path, error)
             raise GMError("Could not reach the GM server. Is it running?") from error
-        if response.status in (401, 403):
-            raise GMError("The GM server rejected the configured GM key.")
-        if response.status >= 300:
-            log.warning("GM request %s returned HTTP %s: %s", path, response.status, body[:500])
-            raise GMError(f"GM server returned HTTP {response.status}: {body[:300] or 'no details'}")
         try:
             result = json.loads(body)
         except json.JSONDecodeError:
-            raise GMError("GM server returned a response that is not JSON.") from None
+            result = None
+        if response.status >= 300:
+            # The game server explains refused requests (a wrong password, no free
+            # slot...) in InternalErrorMessage; the GM key check sends no body.
+            message = result.get("InternalErrorMessage") if isinstance(result, dict) else None
+            if response.status >= 500:
+                log.warning("GM request %s returned HTTP %s: %s", path, response.status, body[:500])
+                raise GMError("The game server had an internal error. Please try again later.")
+            if isinstance(message, str) and message:
+                raise GMError(message)
+            if response.status in (401, 403):
+                raise GMError("The GM server rejected the configured GM key.")
+            log.warning("GM request %s returned HTTP %s: %s", path, response.status, body[:500])
+            raise GMError(f"GM server returned HTTP {response.status}: {body[:300] or 'no details'}")
+        if result is None:
+            raise GMError("GM server returned a response that is not JSON.")
         if not isinstance(result, dict):
             raise GMError("GM server returned an unexpected response.")
         return result
