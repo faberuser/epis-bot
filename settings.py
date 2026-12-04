@@ -85,6 +85,38 @@ def _gm_channel_ids():
     return frozenset(values)
 
 
+def _integer(name, default, *, minimum=0, maximum=None):
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = None
+    if value is None or value < minimum or (maximum is not None and value > maximum):
+        bounds = f"from {minimum} to {maximum}" if maximum is not None else f"of at least {minimum}"
+        raise ValueError(f"{name} must be a whole number {bounds}")
+    return value
+
+
+def _cooldown_hours():
+    raw = os.getenv("VERIFY_COOLDOWN_HOURS", "").strip() or "24,72,168"
+    try:
+        values = [int(value.strip()) for value in raw.split(",")]
+    except ValueError:
+        values = []
+    if not values or any(value < 0 for value in values):
+        raise ValueError(
+            "VERIFY_COOLDOWN_HOURS must be comma-separated whole hours, e.g. 24,72,168"
+        )
+    return values
+
+
+def _project_path(name, default):
+    value = Path(os.getenv(name, "").strip() or default)
+    return value if value.is_absolute() else Path(__file__).resolve().parent / value
+
+
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 PREFIX = _prefixes()
 BEARER_TOKEN = os.getenv("BEARER_TOKEN", "").strip()
@@ -105,3 +137,20 @@ KRE_INVITE = os.getenv("KRE_INVITE", "").strip()
 GM_SERVER = _gm_server()
 GM_KEY = os.getenv("GM_KEY", "").strip()
 GM_CHANNEL_IDS = _gm_channel_ids()
+# New-member verification; a blank guild or role ID disables it.
+VERIFY_GUILD_ID = _integer("VERIFY_GUILD_ID", 0)
+VERIFY_MEMBER_ROLE_ID = _integer("VERIFY_MEMBER_ROLE_ID", 0)
+VERIFY_LOG_CHANNEL_ID = _integer("VERIFY_LOG_CHANNEL_ID", 0)
+VERIFY_ENABLED = bool(VERIFY_GUILD_ID and VERIFY_MEMBER_ROLE_ID)
+# The private question bank: uploaded to the data volume, never committed.
+VERIFY_QUESTIONS_PATH = _project_path(
+    "VERIFY_QUESTIONS_PATH", "data/verify/questions.json"
+)
+VERIFY_ENGLISH_PASS = _integer("VERIFY_ENGLISH_PASS", 60, maximum=100)
+VERIFY_RULES_PASS = _integer("VERIFY_RULES_PASS", 60, maximum=100)
+VERIFY_ENGLISH_QUESTIONS = _integer("VERIFY_ENGLISH_QUESTIONS", 10, minimum=1)
+# 0 asks every rules question in the bank; 10 by default keeps a test short.
+VERIFY_RULES_QUESTIONS = _integer("VERIFY_RULES_QUESTIONS", 10)
+VERIFY_QUESTION_SECONDS = _integer("VERIFY_QUESTION_SECONDS", 30, minimum=10)
+VERIFY_MIN_ACCOUNT_AGE_DAYS = _integer("VERIFY_MIN_ACCOUNT_AGE_DAYS", 30)
+VERIFY_COOLDOWN_HOURS = _cooldown_hours()

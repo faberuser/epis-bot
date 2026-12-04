@@ -12,6 +12,7 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - King's Raid Guide from KR Encyclopedia (the bot need to be in the server).
 - Softcap and other things.
 - GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss.
+- New-member verification: a timed English test and a rules/install quiz before members see the server.
 
 ## Installations
 
@@ -50,3 +51,61 @@ All settings come from environment variables. For local development, `settings.p
 | `GM_SERVER`              | sprk private admin listener as `host:port` or URL, e.g. `192.168.1.27:8082`. Not the game port or Cloudflare hostname. Blank disables GM commands.                     |
 | `GM_KEY`                 | GM administrator key (`SPRK_GM_KEY` for `gm.py`). Blank disables GM commands.                                                                                          |
 | `GM_CHANNEL_IDS`         | Comma-separated channel IDs where `gm` commands run, e.g. `123456789012345678,234567890123456789`. Blank disables GM commands.                                         |
+| `VERIFY_GUILD_ID`        | Server where new members must pass verification. Blank disables it.                                                                                                    |
+| `VERIFY_MEMBER_ROLE_ID`  | Role given on passing; every channel except the verification channel should need it. Blank disables verification.                                                    |
+| `VERIFY_LOG_CHANNEL_ID`  | Optional channel for pass/fail reports with scores and answer times. Blank disables reports.                                                                           |
+| `VERIFY_QUESTIONS_PATH`  | Private question bank, defaults to `data/verify/questions.json`. Never commit it; see [New-member verification](#new-member-verification).                            |
+| `VERIFY_ENGLISH_PASS`    | Pass mark for the English part, in percent; defaults to `60`.                                                                                                          |
+| `VERIFY_RULES_PASS`      | Pass mark for the rules and install part, in percent; defaults to `60`.                                                                                                |
+| `VERIFY_ENGLISH_QUESTIONS` | English questions per test, drawn at random from the bank; defaults to `10`.                                                                                         |
+| `VERIFY_RULES_QUESTIONS` | Rules questions per test, drawn at random; defaults to `10`, and `0` asks all of them.                                                                                                          |
+| `VERIFY_QUESTION_SECONDS` | Time for each question, at least `10`; defaults to `30`.                                                                                                              |
+| `VERIFY_MIN_ACCOUNT_AGE_DAYS` | Minimum Discord account age before testing; defaults to `30`.                                                                                                     |
+| `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
+
+## New-member verification
+
+Members press **Start verification** in the verification channel and answer in private messages only they can see: English questions first, then questions about the server rules and install guide. Each question is timed, and the answer order is shuffled. Passing both parts gives the member role. Failing shows only the scores, never which answers were wrong, and starts a cooldown that grows with each failure. Passes, cooldowns and blocks are kept per Discord account, so leaving and rejoining changes nothing; a member who passed gets the role back on rejoining.
+
+### Setup
+
+1. In the [Developer Portal](https://discord.com/developers/applications), enable **Server Members Intent** for the bot. The bot asks for it once verification is configured and won't connect without it.
+2. Give the bot **Manage Roles** and move its role above the member role.
+3. Make every channel except the verification channel (and, if members should read them first, the rules and install channels) require the member role. Setting the server's verification level to **Highest** (verified phone number) also makes alternative accounts costlier.
+4. Set `VERIFY_GUILD_ID`, `VERIFY_MEMBER_ROLE_ID` and optionally `VERIFY_LOG_CHANNEL_ID`, then restart.
+5. Upload the question bank (below), then run `verify panel` in the verification channel.
+
+### The question bank
+
+The questions and answers are private: they are not in this repository or the Docker image (which copies only the files `.dockerignore` lists), so testers can't look them up. Write the bank following [verify-questions.example.json](verify-questions.example.json): an `english` list and a `rules` list, each question with a unique `id`, the `question`, 2 to 5 `choices`, and the `answer` written exactly as one of the choices. An optional `source` is shown under the question as a credit line, e.g. `Text: Simple English Wikipedia, CC BY-SA 4.0` for adapted Wikipedia passages. Keep your copy at `data/verify/questions.json`, which Git ignores.
+
+With the Docker deployment, put it on the host at `/root/epis-bot/data/verify/questions.json` (the bot's data folder, see [Docker data folder](#docker-data-folder)), readable by the bot's user:
+
+```sh
+scp questions.json root@<host>:/root/epis-bot/data/verify/questions.json
+ssh root@<host> 'chown 10001:10001 /root/epis-bot/data/verify/questions.json && chmod 600 /root/epis-bot/data/verify/questions.json'
+```
+
+Then run `verify reload` in the server; no restart is needed. If the file is invalid, the bot says why and keeps using the questions it loaded before.
+
+### Moderator commands
+
+Members with Manage Roles in the verification server can use `verify panel`, `verify status <user>`, `verify pass <member>`, `verify revoke <member>`, `verify reset <user>` (clear failures, cooldown and block), `verify block <user>` and `verify reload`. Records are kept in `data/verify/state.sqlite3`.
+
+## Docker data folder
+
+`docker-compose.yml` mounts the host folder `/root/epis-bot/data` (override with `BOT_DATA_DIR`) at `/app/data`. It holds the log, prefixes, announcement state and the verification bank and records. The bot runs as user `10001`, so create the folder with that owner before the first start:
+
+```sh
+mkdir -p /root/epis-bot/data/verify
+chown -R 10001:10001 /root/epis-bot/data
+```
+
+Earlier versions kept this data in the named volume `bot-data`. Copy it over before switching, or the bot loses its prefixes and may announce old Steam, X and GitHub posts again. Stop the stack, find the volume (Portainer prefixes the stack name, e.g. `epis-bot_bot-data`), then:
+
+```sh
+docker volume ls | grep bot-data
+docker run --rm -v <stack>_bot-data:/from -v /root/epis-bot/data:/to alpine sh -c 'cp -a /from/. /to/ && chown -R 10001:10001 /to'
+```
+
+Deploy the updated stack, check the bot, then remove the old volume with `docker volume rm <stack>_bot-data`.

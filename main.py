@@ -10,7 +10,7 @@ from discord.ext import commands, tasks
 import settings
 
 DATA = Path("data")
-COG_FOLDERS = ("bot", "kr", "tasks", "gm")
+COG_FOLDERS = ("bot", "kr", "tasks", "gm", "verify")
 log = logging.getLogger(__name__)
 
 
@@ -39,6 +39,8 @@ class EpisBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.message_content = True
+        # Privileged: enable Server Members Intent in the Developer Portal first.
+        intents.members = settings.VERIFY_ENABLED
         super().__init__(
             command_prefix=determine_prefix,
             case_insensitive=True,
