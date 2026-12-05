@@ -77,6 +77,7 @@ class Session:
     asked: int = 0  # counts questions shown, so a late button or timer is ignored
     answered: bool = True  # the question on screen has its answer (or none is shown)
     message: discord.Message | None = None  # the question on screen
+    prompt: str = ""  # the question's text once answered, without the countdown
     view: discord.ui.View | None = None
     timer: asyncio.Task | None = None
     results: list[dict] = field(default_factory=list)
@@ -172,61 +173,8 @@ async def reply(interaction: discord.Interaction, text: str):
     await interaction.response.send_message(text, ephemeral=True)
 
 
-def shorten(text: str, limit: int) -> str:
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
-def asked_line(text: str) -> str:
-    """The question itself, without the passage before it."""
-    lines = [line.strip() for line in text.split("\n") if line.strip() and not line.strip().startswith(">")]
-    return plain_text(lines[-1] if lines else text)
-
-
-def member_text(text: str) -> str:
-    """Something the member typed, safe to show in an embed."""
-    return f"`{text.replace('`', '') or ' '}`"
-
-
 def drawn_by_id(session: Session) -> dict[str, Drawn]:
     return {drawn.question.id: drawn for part in session.parts.values() for drawn in part}
-
-
-def answer_embeds(session: Session) -> list[discord.Embed]:
-    """Each part's questions with the member's answers, for the moderator log."""
-    drawn = drawn_by_id(session)
-    embeds = []
-    for section in session.order:
-        results = [r for r in session.results if r["section"] == section]
-        if not results:
-            continue
-        lines = []
-        for number, result in enumerate(results, 1):
-            question = drawn[result["id"]].question
-            mark = "✅" if result["correct"] else "❌" if result["answered"] else "⏰"
-            if "typed" in result:
-                given = member_text(result["typed"])
-            elif "choice" in result:
-                given = discord.utils.escape_markdown(shorten(result["choice"], 120))
-            else:
-                given = "*no answer*"
-            if "typed" in result or "choice" in result:
-                if not result["answered"]:
-                    given += " *(too late)*"
-            line = f"{mark} **{number}.** {shorten(asked_line(question.text), 160)}\n→ {given}"
-            if not result["correct"]:
-                line += f" · right: {shorten(question.answer, 80)}"
-            lines.append(f"{line} · {result['seconds']} s")
-        score = sum(r["correct"] for r in results)
-        title = f"{SECTION_NAMES[section]}: {score}/{len(session.parts[section])}"
-        chunk = ""
-        for line in lines:
-            if len(chunk) + len(line) + 1 > 4000:
-                embeds.append(discord.Embed(title=title, description=chunk, colour=settings.EMBED_COLOR))
-                title, chunk = f"{SECTION_NAMES[section]} (continued)", ""
-            chunk = f"{chunk}\n{line}" if chunk else line
-        embeds.append(discord.Embed(title=title, description=chunk, colour=settings.EMBED_COLOR))
-    return embeds
 
 
 def transcript_text(session: Session) -> str:
@@ -477,16 +425,6 @@ class Verification(commands.Cog):
             log.warning("Could not post in the verification thread of %s: %s", session.user_id, error)
             return None
 
-    @staticmethod
-    async def settle(message: discord.Message | None, **fields):
-        """Take the buttons off an answered question."""
-        if message is None:
-            return
-        try:
-            await message.edit(view=None, **fields)
-        except discord.HTTPException:
-            pass
-
     async def picture(self, drawn: Drawn) -> discord.File | None:
         """The question drawn as a picture, or None to show it as text."""
         if not settings.VERIFY_QUESTION_IMAGES:
@@ -513,6 +451,8 @@ class Verification(commands.Cog):
         else:
             how = "\n".join(f"**{LETTERS[i]}.** {choice}" for i, choice in enumerate(drawn.choices))
         question = "" if picture is not None else f"{drawn.question.text}\n\n"
+        # A text-only multiple-choice question keeps its choices listed once answered.
+        session.prompt = question + (f"{how}\n\n" if picture is None and drawn.choices else "")
         embed = discord.Embed(
             title=f"{session.title()} · "
             f"Question {session.index + 1} of {len(session.parts[session.section])}",
@@ -600,15 +540,19 @@ class Verification(commands.Cog):
         elif response is not None:
             result["choice"] = drawn.choices[response]
         session.results.append(result)
-        # Take the buttons off the question just answered.
-        if interaction is not None:
-            try:
-                await interaction.response.edit_message(view=None)
-            except discord.HTTPException:
-                pass
-        elif response is None:
-            await self.settle(session.message if drawn.choices else None)
-            await self.post(session, content="⏰ Time's up for that question.")
+        # Take the buttons and the countdown off the question just answered.
+        closed: dict = {"view": None}
+        shown = session.message.embeds[0].copy() if session.message and session.message.embeds else None
+        if shown is not None:
+            shown.description = session.prompt + ("Answered." if response is not None else "⏰ Time ran out.")
+            closed["embed"] = shown
+        try:
+            if interaction is not None:
+                await interaction.response.edit_message(**closed)
+            elif session.message is not None:
+                await session.message.edit(**closed)
+        except discord.HTTPException:
+            pass
         await self.advance(session)
 
     async def advance(self, session: Session):
@@ -732,23 +676,12 @@ class Verification(commands.Cog):
                 value="Check that the bot has Manage Roles and its role is above the member role.",
                 inline=False,
             )
-        embed.set_footer(text="Every answer is below; the attached file has the full questions.")
+        embed.set_footer(text="The attached file has every question and answer.")
         transcript = discord.File(
             io.BytesIO(transcript_text(session).encode("utf-8")),
             filename=f"verification-{session.user_id}-{session.attempt_id}.txt",
         )
         await self.log_event(embed, file=transcript)
-        # The answers, one embed per part, sent in as few messages as Discord allows.
-        batch, size = [], 0
-        for part in answer_embeds(session):
-            length = len(part)
-            if batch and (size + length > 5800 or len(batch) == 10):
-                await self.log_event(embeds=batch)
-                batch, size = [], 0
-            batch.append(part)
-            size += length
-        if batch:
-            await self.log_event(embeds=batch)
 
     # Joining and leaving
 
