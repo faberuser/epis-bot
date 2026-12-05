@@ -114,7 +114,7 @@ Verified members (with the member role) manage their sprk accounts with `/accoun
 - `/account list` shows their accounts on every server, free slots, and when a deleted account's slot frees up.
 - `/account delete <server> <username>` deletes an account and its save after a confirmation.
 
-Each game server allows `max_accounts` accounts per member (default `GAME_MAX_ACCOUNTS`, 2) and holds a deleted account's slot for `SPRK_DISCORD_SLOT_HOLD_DAYS` (default 7); servers count separately. Members who leave the Discord server, or are blocked with `verify block`, are suspended on every server and unsuspended when they return; the bot also re-checks every 30 minutes, for changes it missed while offline.
+Each game server allows `max_accounts` accounts per member (default `GAME_MAX_ACCOUNTS`, 2) and holds a deleted account's slot for `SPRK_DISCORD_SLOT_HOLD_DAYS` (default 7); servers count separately. Members who leave the Discord server, are blocked with `verify block` or have their pass taken away with `verify revoke` are suspended on every server, and unsuspended when they return or pass verification again (`verify reset` lifts a block but not a revoke: they still need to pass); the bot also re-checks every 30 minutes, for changes it missed while offline.
 
 Suspensions and missing links only refuse logins once a game server runs with `SPRK_DISCORD_CHECKS=1`. Only new players need a link: accounts that already existed when the server first ran this feature never do (they can still link, and are then suspended like anyone else if they leave). `/account-admin status` shows both counts.
 

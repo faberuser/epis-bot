@@ -588,6 +588,7 @@ class Verification(commands.Cog):
         if passed:
             self.store.record_pass(session.user_id, now)
             granted = member is not None and await self.grant(member, "Passed verification")
+            await self.sync_game(session.user_id)
             embed = discord.Embed(
                 title="You passed!",
                 colour=PASS_COLOUR,
@@ -714,7 +715,7 @@ class Verification(commands.Cog):
             f"`{prefix}verify status <user>` — passes, failures, cooldown and recent attempts\n"
             f"`{prefix}verify pass <member>` — verify a member without the test\n"
             f"`{prefix}verify grant-existing [confirm]` — verify everyone already in the server\n"
-            f"`{prefix}verify revoke <member>` — remove a pass and the role; they can test again\n"
+            f"`{prefix}verify revoke <member>` — remove a pass and the role and suspend their game accounts; they can test again\n"
             f"`{prefix}verify reset <user>` — clear failures, cooldown and block\n"
             f"`{prefix}verify block <user>` — remove the role, stop them from testing and suspend their game accounts\n"
             f"`{prefix}verify reload` — reload the question bank after uploading it",
@@ -780,6 +781,7 @@ class Verification(commands.Cog):
     async def approve(self, ctx, member: discord.Member):
         self.store.record_pass(member.id, int(time.time()), by=ctx.author.id)
         granted = await self.grant(member, f"Verified by {ctx.author}")
+        await self.sync_game(member.id)
         await ctx.send(
             f"{member.mention} is verified."
             if granted
@@ -887,10 +889,23 @@ class Verification(commands.Cog):
             return False
         return True
 
-    @verify.command(name="revoke", description="Remove a member's pass and role; they can test again")
+    async def sync_game(self, user_id: int):
+        """Suspend or unsuspend a member's game accounts to match their record now.
+
+        Only for members still in the server: those who left stay suspended until they return.
+        """
+        accounts = self.bot.get_cog("Accounts")
+        guild = self.bot.get_guild(settings.VERIFY_GUILD_ID)
+        if accounts is None or guild is None or guild.get_member(user_id) is None:
+            return
+        reason = accounts.lock_reason(user_id)  # type: ignore[attr-defined]
+        await accounts.set_suspended(user_id, reason is not None, reason or "")  # type: ignore[attr-defined]
+
+    @verify.command(name="revoke", description="Remove a member's pass and role and suspend their game accounts; they can test again")
     async def revoke(self, ctx, member: discord.Member):
-        self.store.revoke(member.id)
+        self.store.revoke(member.id, int(time.time()))
         removed = await self.remove_role(ctx.guild, member.id, f"Verification revoked by {ctx.author}")
+        await self.sync_game(member.id)
         await ctx.send(
             f"Revoked {member.mention}'s verification."
             + ("" if removed else " I couldn't remove the role; check the bot's role position."),
@@ -901,9 +916,7 @@ class Verification(commands.Cog):
     @verify.command(name="reset", description="Clear a user's failures, cooldown and block")
     async def reset(self, ctx, user: discord.User):
         self.store.reset(user.id)
-        accounts = self.bot.get_cog("Accounts")
-        if accounts is not None and ctx.guild.get_member(user.id) is not None:
-            await accounts.set_suspended(user.id, False)  # type: ignore[attr-defined]
+        await self.sync_game(user.id)
         await ctx.send(
             f"{user.mention} can take the test again now.",
             ephemeral=True,
@@ -912,7 +925,7 @@ class Verification(commands.Cog):
 
     @verify.command(name="block", description="Remove a user's role and stop them from testing")
     async def block(self, ctx, user: discord.User):
-        self.store.block(user.id)
+        self.store.block(user.id, int(time.time()))
         session = self.sessions.pop(user.id, None)
         if session is not None:
             session.answered = True
