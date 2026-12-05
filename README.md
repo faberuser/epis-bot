@@ -102,11 +102,11 @@ Then run `verify reload` in the server; no restart is needed. If the file is inv
 
 Members with Manage Roles in the verification server can use `verify panel`, `verify status <user>`, `verify pass <member>`, `verify revoke <member>`, `verify reset <user>` (clear failures, cooldown and block), `verify block <user>` and `verify reload`. Records are kept in `data/verify/state.sqlite3`.
 
-When turning verification on in a server that already has members, run `verify grant-existing` once: it shows how many members would get the role, and with `confirm: True` gives it to everyone already there (not bots or blocked users) and records them as verified. It respects Discord's rate limits, so a few thousand members take a while; progress is posted in the channel. Run it again to retry anyone it missed.
+When turning verification on in a server that already has members, run `verify grant-existing` once: it shows how many members would get the role, and with `e.verify grant-existing true` gives it to everyone already there (not bots or blocked users) and records them as verified. It respects Discord's rate limits, so a few thousand members take a while; progress is posted in the channel. Run it again to retry anyone it missed.
 
 ## Game accounts
 
-Verified members (with the member role) manage their sprk accounts with slash commands; everything they see is private to them:
+Verified members (with the member role) manage their sprk accounts with `/account` or the same commands as `e.account …`; everything they see is private to them:
 
 - `/account create <server>` and `/account link <server>` open a form for a username and password. Creating works while public registration is closed; linking needs the account's password.
 - `e.account verify <code>` (what SprkLauncher tells players to type; `/account verify <code>` works too) confirms the code SprkLauncher shows when a game server has `SPRK_DISCORD_CHECKS=1`: signing up in the launcher, or signing in with a newer account that isn't linked yet. It creates or links that account for the member, and the launcher then signs in by itself. The bot tries each server in `GAME_SERVERS` until one knows the code. Players with an old account can also link it by choice with the launcher's **Link to Discord** button, which shows the same kind of code. The prefix command deletes the member's message at once, since whoever confirms a code first gets the link, then answers in the channel briefly and sends the account details by DM.
@@ -119,7 +119,7 @@ Suspensions and missing links only refuse logins once a game server runs with `S
 
 Moderators (Manage Roles) have `/account-admin`: `list <user>`, `whois <server> <username>`, `exempt <server> <username> <reason>` for moderator and test accounts that should skip the Discord checks, `unexempt`, and `status`.
 
-These are slash commands only: after deploying, the bot owner runs `sync guild` (or `sync global`) once so Discord shows them.
+`/account` and `/account-admin` are the bot's only slash commands besides the general ones: after deploying, the bot owner runs `e.sync` (or `e.sync global`) once so Discord shows them. The `gm` and `verify` commands are prefix commands only (`e.gm …`, `e.verify …`).
 
 ## Docker data folder
 

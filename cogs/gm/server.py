@@ -1,6 +1,7 @@
 """GM commands for testers, relayed to the sprk server's private admin listener.
 
-Every command lives under the `gm` group and only runs in the GM_CHANNEL_IDS channels.
+Every command lives under the `gm` group, as a prefix command only (no slash command),
+and only runs in the GM_CHANNEL_IDS channels.
 To add one: write a `@gm.command(...)` method that calls `self.request(...)`.
 """
 
@@ -8,7 +9,6 @@ import logging
 from typing import Literal
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 import settings
@@ -54,7 +54,7 @@ class GM(commands.Cog):
             await ctx.send(f"GM command failed: {error}")
             return None
 
-    @commands.hybrid_group(description="Tester GM commands for the sprk server")
+    @commands.group(invoke_without_command=True, description="Tester GM commands for the sprk server")
     @commands.guild_only()
     async def gm(self, ctx):
         prefix = ctx.clean_prefix
@@ -72,10 +72,6 @@ class GM(commands.Cog):
         name="world-boss",
         aliases=["worldboss", "wb"],
         description="Show the World Boss, or force one over the weekly rotation",
-    )
-    @app_commands.describe(
-        boss="protianus, mountain, xanadus, a boss index, or auto to return to the rotation",
-        hours="How long a forced boss stays active (default 24)",
     )
     async def world_boss(
         self,
@@ -118,24 +114,10 @@ class GM(commands.Cog):
         embed.set_footer(text="Players see a change the next time they open the World Boss.")
         await ctx.send(embed=embed)
 
-    @world_boss.autocomplete("boss")
-    async def world_boss_autocomplete(self, interaction, current: str):
-        options = {key: WORLD_BOSS_NAMES[index] for key, index in WORLD_BOSSES.items()}
-        options["auto"] = "auto (weekly rotation)"
-        return [
-            app_commands.Choice(name=name, value=key)
-            for key, name in options.items()
-            if current.lower() in key
-        ]
-
     @gm.command(
         name="guild-reset",
         aliases=["guildreset", "gr"],
         description="Restore a guild's Guild Raid and/or Guild Conquest bosses to full HP",
-    )
-    @app_commands.describe(
-        guild="Guild name or ID",
-        content="Which bosses to reset (default: all)",
     )
     async def guild_reset(
         self,
@@ -185,12 +167,6 @@ class GM(commands.Cog):
         name="guild-ticket",
         aliases=["guildticket", "gt"],
         description="Add Guild Raid tickets or Guild Conquest keys to a player or a whole guild",
-    )
-    @app_commands.describe(
-        content="Guild Raid tickets or Guild Conquest keys",
-        amount="How many to add (1-1000)",
-        account="A player's account ID",
-        guild="A guild name or ID: every member gets the tickets",
     )
     async def guild_ticket(
         self,

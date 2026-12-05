@@ -18,7 +18,6 @@ import time
 from dataclasses import dataclass, field
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 import settings
@@ -546,11 +545,11 @@ class Verification(commands.Cog):
         if member.guild.id == settings.VERIFY_GUILD_ID:
             self.store.set_left(member.id, int(time.time()))
 
-    # Moderator commands
+    # Moderator commands: prefix only (no slash command); cog_check limits them
+    # to members who manage roles in the verification server.
 
-    @commands.hybrid_group(description="Moderator tools for new-member verification")
+    @commands.group(invoke_without_command=True, description="Moderator tools for new-member verification")
     @commands.guild_only()
-    @app_commands.default_permissions(manage_roles=True)
     async def verify(self, ctx):
         prefix = ctx.clean_prefix
         await ctx.send(
@@ -567,7 +566,6 @@ class Verification(commands.Cog):
         )
 
     @verify.command(name="panel", description="Post the verification Start button")
-    @app_commands.describe(channel="Where to post it (default: this channel)")
     async def panel(self, ctx, channel: discord.TextChannel | None = None):
         target = channel or ctx.channel
         embed = discord.Embed(
@@ -644,7 +642,6 @@ class Verification(commands.Cog):
         name="grant-existing",
         description="Verify everyone already in the server (run once when turning verification on)",
     )
-    @app_commands.describe(confirm="Leave off to see how many members it would change")
     async def grant_existing(self, ctx, confirm: bool = False):
         guild = ctx.guild
         role = guild.get_role(settings.VERIFY_MEMBER_ROLE_ID)
