@@ -11,7 +11,7 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - New tweets from [@kingsraid_msg](https://x.com/kingsraid_msg) and official [KING's RAID RE:VERSE Steam announcements](https://store.steampowered.com/news/app/3689540).
 - King's Raid Guide from KR Encyclopedia (the bot need to be in the server).
 - Softcap and other things.
-- GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss.
+- GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss, `gm guild-reset <guild> [all|raid|conquest]` to restore a guild's Guild Raid/Conquest bosses to full HP, and `gm guild-ticket <raid|conquest> <amount> <account ID | guild name>` to add Guild Raid tickets or Conquest keys to a player or every member of a guild.
 - New-member verification: a timed English test, typed reading questions and a rules/install quiz before members see the server.
 - Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`.
 - `/say` for members with Manage Server: post as the bot, with Discord markdown, typed in a form or from an attached `.md`/`.txt` file (longer text is split into several messages). Pings are off unless `allow_mentions` is on. `/say-edit <message link>` edits a message the bot posted. `e.say [#channel] <text>` (or with a file attached) does the same from a normal message, which keeps markdown and line breaks as typed; it never pings.
