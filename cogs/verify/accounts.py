@@ -8,9 +8,9 @@ for confirmation or show accounts answer with a button only the member can
 press, which opens the same private form or reply. Each
 game server allows a few accounts per member (max_accounts in GAME_SERVERS)
 and keeps a deleted account's slot taken for a while. Members who leave the
-Discord server, or are blocked from verification, are suspended on every game
-server and unsuspended when they return; a periodic sync catches anything
-missed while the bot was offline. Whether a suspension or a missing link
+Discord server, are blocked from verification or have their pass revoked are
+suspended on every game server, and unsuspended when they return or pass again;
+a periodic sync catches anything missed while the bot was offline. Whether a suspension or a missing link
 actually refuses logins is each game server's SPRK_DISCORD_CHECKS switch;
 accounts that existed before linking never need a link.
 """
@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 PATH = "/cheat/discord"
 LEFT = "Left the Discord server"
 BLOCKED = "Blocked from verification"
+REVOKED = "Verification revoked"
 # A game server's reply when it doesn't know a launcher code.
 WRONG_CODE_HINT = "wrong or has expired"
 WRONG_CODE = "That code is wrong or has expired. Check the code SprkLauncher or the Android app shows, or start again there."
@@ -261,10 +262,15 @@ class Accounts(commands.Cog):
 
         return "\n\n".join(await asyncio.gather(*(one(s) for s in self.servers.values())))
 
-    def blocked(self, user_id: int) -> bool:
+    def lock_reason(self, user_id: int) -> str | None:
+        """Why a member still in the Discord server can't play: blocked, or a pass revoked."""
         verification = self.bot.get_cog("Verification")
         record = verification.store.user(user_id) if verification else None  # type: ignore[attr-defined]
-        return bool(record and record["blocked"])
+        if record and record["blocked"]:
+            return BLOCKED
+        if record and record.get("revoked_at"):
+            return REVOKED
+        return None
 
     async def set_suspended(self, user_id: int, suspended: bool, reason: str = LEFT):
         """Suspend or unsuspend a member on every game server."""
@@ -605,7 +611,7 @@ class Accounts(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
-        if member.guild.id == settings.VERIFY_GUILD_ID and not self.blocked(member.id):
+        if member.guild.id == settings.VERIFY_GUILD_ID and self.lock_reason(member.id) is None:
             await self.set_suspended(member.id, False)
 
     @tasks.loop(minutes=30)
@@ -623,11 +629,11 @@ class Accounts(commands.Cog):
             for known in members:
                 user_id = int(known["DiscordId"])
                 present = guild.get_member(user_id) is not None
-                blocked = self.blocked(user_id)
+                reason = self.lock_reason(user_id) if present else LEFT
                 try:
-                    if (not present or blocked) and not known["SuspendedAt"]:
-                        await server.call("suspend", DiscordId=user_id, Reason=BLOCKED if present else LEFT)
-                    elif present and not blocked and known["SuspendedAt"]:
+                    if reason and not known["SuspendedAt"]:
+                        await server.call("suspend", DiscordId=user_id, Reason=reason)
+                    elif not reason and known["SuspendedAt"]:
                         await server.call("unsuspend", DiscordId=user_id)
                 except GMError as error:
                     log.warning("Could not sync %s on %s: %s", user_id, server.name, error)

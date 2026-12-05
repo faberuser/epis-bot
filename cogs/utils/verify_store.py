@@ -37,7 +37,12 @@ CREATE TABLE IF NOT EXISTS verify_threads (
 );
 """
 # Columns added after the first release, created on older databases at startup.
-ADDED_COLUMNS = {"verify_attempts": ("typed_score INTEGER", "typed_total INTEGER")}
+ADDED_COLUMNS = {
+    "verify_attempts": ("typed_score INTEGER", "typed_total INTEGER"),
+    # Set when a moderator takes a pass away (revoke or block), cleared by the next pass:
+    # until then the member's game accounts stay suspended.
+    "verify_users": ("revoked_at INTEGER",),
+}
 
 
 class VerifyStore:
@@ -128,8 +133,8 @@ class VerifyStore:
         with self.db:
             self._ensure(user_id)
             self.db.execute(
-                "UPDATE verify_users SET passed_at = ?, passed_by = ?, cooldown_until = NULL"
-                " WHERE user_id = ?",
+                "UPDATE verify_users SET passed_at = ?, passed_by = ?, cooldown_until = NULL,"
+                " revoked_at = NULL WHERE user_id = ?",
                 (now, by, user_id),
             )
 
@@ -148,15 +153,17 @@ class VerifyStore:
             )
         return until
 
-    def revoke(self, user_id):
+    def revoke(self, user_id, now):
         with self.db:
+            self._ensure(user_id)
             self.db.execute(
-                "UPDATE verify_users SET passed_at = NULL, passed_by = NULL WHERE user_id = ?",
-                (user_id,),
+                "UPDATE verify_users SET passed_at = NULL, passed_by = NULL, revoked_at = ?"
+                " WHERE user_id = ?",
+                (now, user_id),
             )
 
     def reset(self, user_id):
-        """Clear failures, cooldown and block so the member can test now; a pass stays."""
+        """Clear failures, cooldown and block so the member can test now; a pass, or a revoke, stays."""
         with self.db:
             self.db.execute(
                 "UPDATE verify_users SET failures = 0, cooldown_until = NULL, blocked = 0"
@@ -164,13 +171,13 @@ class VerifyStore:
                 (user_id,),
             )
 
-    def block(self, user_id):
+    def block(self, user_id, now):
         with self.db:
             self._ensure(user_id)
             self.db.execute(
-                "UPDATE verify_users SET blocked = 1, passed_at = NULL, passed_by = NULL"
-                " WHERE user_id = ?",
-                (user_id,),
+                "UPDATE verify_users SET blocked = 1, passed_at = NULL, passed_by = NULL,"
+                " revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?",
+                (now, user_id),
             )
 
     def set_left(self, user_id, left_at):
