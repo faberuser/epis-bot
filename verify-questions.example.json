@@ -3,13 +3,23 @@
     {
       "id": "en-example-1",
       "question": "EXAMPLE ONLY. Read: \"The shop opens at 9 but closes early on Fridays.\" When might the shop close before its usual time?",
-      "choices": ["On Fridays", "At 9", "Every day", "Never"],
+      "choices": [
+        "On Fridays",
+        "At 9",
+        "Every day",
+        "Never"
+      ],
       "answer": "On Fridays"
     },
     {
       "id": "en-example-2",
       "question": "EXAMPLE ONLY. Choose the word that best completes the sentence: \"Please ___ the instructions before you ask for help.\"",
-      "choices": ["read", "reads", "reading", "readed"],
+      "choices": [
+        "read",
+        "reads",
+        "reading",
+        "readed"
+      ],
       "answer": "read"
     }
   ],
@@ -17,14 +27,62 @@
     {
       "id": "rules-example-1",
       "question": "EXAMPLE ONLY. Put a code word in one of your rules, then ask for it here. What is the code word in rule 7?",
-      "choices": ["example-word-a", "example-word-b", "example-word-c", "example-word-d"],
+      "choices": [
+        "example-word-a",
+        "example-word-b",
+        "example-word-c",
+        "example-word-d"
+      ],
       "answer": "example-word-c"
     },
     {
       "id": "rules-example-2",
       "question": "EXAMPLE ONLY. Ask about a step of your install guide. Where should you ask for help if the launcher won't start?",
-      "choices": ["Example channel A", "Example channel B", "A moderator's DMs", "Any channel"],
+      "choices": [
+        "Example channel A",
+        "Example channel B",
+        "A moderator's DMs",
+        "Any channel"
+      ],
       "answer": "Example channel A"
+    }
+  ],
+  "typed": [
+    {
+      "id": "typed-example-1",
+      "group": "example-bus",
+      "question": "EXAMPLE ONLY. Read:\n> Ben usually takes the bus. Today the bus broke down, so his mother drove him.\n\n**Who took Ben to school today?**",
+      "keywords": [
+        [
+          "mother",
+          "mom",
+          "mum"
+        ]
+      ],
+      "reject": [
+        "father",
+        "dad"
+      ]
+    },
+    {
+      "id": "typed-example-2",
+      "group": "example-bus",
+      "question": "EXAMPLE ONLY. Read:\n> Ben usually takes the bus. Today the bus broke down, so his mother drove him.\n\n**Why didn't Ben take the bus today?**",
+      "keywords": [
+        [
+          "broke",
+          "broken",
+          "not working"
+        ]
+      ]
+    },
+    {
+      "id": "typed-example-3",
+      "question": "EXAMPLE ONLY. Which program do you launch on Windows? Type its name.",
+      "answers": [
+        "SprkLauncher.exe",
+        "SprkLauncher"
+      ]
     }
   ]
 }

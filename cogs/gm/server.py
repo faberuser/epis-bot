@@ -1,13 +1,14 @@
 """GM commands for testers, relayed to the sprk server's private admin listener.
 
-Every command lives under the `gm` group and only runs in the GM_CHANNEL_IDS channels.
+Every command lives under the `gm` group, as a prefix command only (no slash command),
+and only runs in the GM_CHANNEL_IDS channels.
 To add one: write a `@gm.command(...)` method that calls `self.request(...)`.
 """
 
 import logging
+from typing import Literal
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 import settings
@@ -22,6 +23,16 @@ WORLD_BOSS_NAMES = {3: "Mountain Fortress", 4: "Protianus", 5: "Xanadus"}
 
 def world_boss_name(index):
     return WORLD_BOSS_NAMES.get(index, f"#{index}")
+
+
+def guild_fields(guild):
+    """A guild given by ID or by name."""
+    guild = guild.strip()
+    return {"GuildId": int(guild)} if guild.isdigit() else {"GuildName": guild}
+
+
+def guild_label(info):
+    return f"{info.get('GuildName')} (#{info.get('GuildId')})"
 
 
 class GM(commands.Cog):
@@ -43,24 +54,24 @@ class GM(commands.Cog):
             await ctx.send(f"GM command failed: {error}")
             return None
 
-    @commands.hybrid_group(description="Tester GM commands for the sprk server")
+    @commands.group(invoke_without_command=True, description="Tester GM commands for the sprk server")
     @commands.guild_only()
     async def gm(self, ctx):
         prefix = ctx.clean_prefix
         await ctx.send(
             "GM commands:\n"
             f"`{prefix}gm world-boss [boss] [hours]` — show or force the World Boss "
-            "(protianus, mountain, xanadus, an index, or auto)"
+            "(protianus, mountain, xanadus, an index, or auto)\n"
+            f"`{prefix}gm guild-reset <guild> [all|raid|conquest]` — restore a guild's "
+            "Guild Raid and/or Guild Conquest bosses to full HP (guild name or ID)\n"
+            f"`{prefix}gm guild-ticket <raid|conquest> <amount> <account ID | username | guild:<name or ID>>` — "
+            "add Guild Raid tickets or Guild Conquest keys to a player or every member of a guild"
         )
 
     @gm.command(
         name="world-boss",
         aliases=["worldboss", "wb"],
         description="Show the World Boss, or force one over the weekly rotation",
-    )
-    @app_commands.describe(
-        boss="protianus, mountain, xanadus, a boss index, or auto to return to the rotation",
-        hours="How long a forced boss stays active (default 24)",
     )
     async def world_boss(
         self,
@@ -103,15 +114,101 @@ class GM(commands.Cog):
         embed.set_footer(text="Players see a change the next time they open the World Boss.")
         await ctx.send(embed=embed)
 
-    @world_boss.autocomplete("boss")
-    async def world_boss_autocomplete(self, interaction, current: str):
-        options = {key: WORLD_BOSS_NAMES[index] for key, index in WORLD_BOSSES.items()}
-        options["auto"] = "auto (weekly rotation)"
-        return [
-            app_commands.Choice(name=name, value=key)
-            for key, name in options.items()
-            if current.lower() in key
-        ]
+    @gm.command(
+        name="guild-reset",
+        aliases=["guildreset", "gr"],
+        description="Restore a guild's Guild Raid and/or Guild Conquest bosses to full HP",
+    )
+    async def guild_reset(
+        self,
+        ctx,
+        guild: str,
+        content: Literal["all", "raid", "conquest"] = "all",
+    ):
+        result = await self.request(
+            ctx,
+            "/cheat/guild-boss-reset",
+            {"Content": content.capitalize(), **guild_fields(guild)},
+        )
+        if result is None:
+            return
+        embed = discord.Embed(
+            title=f"Guild bosses reset: {guild_label(result)}",
+            colour=settings.EMBED_COLOR,
+        )
+        raids = result.get("Raid") or []
+        if raids:
+            embed.add_field(
+                name="Guild Raid",
+                value="\n".join(
+                    f"Chapter {raid['ChapterIndex']}: stage {raid['DungeonIndex']}, "
+                    f"{raid['MonsterHp0']:,} HP"
+                    for raid in raids
+                ),
+                inline=False,
+            )
+        conquest = result.get("Conquest")
+        if conquest:
+            embed.add_field(
+                name=f"Guild Conquest (session {conquest.get('SessionIndex')})",
+                value="\n".join(
+                    f"Boss {boss['Level']}: {boss['MonsterHp0']:,} HP"
+                    for boss in conquest.get("Bosses", [])
+                ),
+                inline=False,
+            )
+        embed.set_footer(
+            text="Kill rewards can be earned again; damage scores and rankings are kept. "
+            "Players see the change when they reopen the content."
+        )
+        await ctx.send(embed=embed)
+
+    @gm.command(
+        name="guild-ticket",
+        aliases=["guildticket", "gt"],
+        description="Add Guild Raid tickets or Guild Conquest keys to a player or a whole guild",
+    )
+    async def guild_ticket(
+        self,
+        ctx,
+        content: Literal["raid", "conquest"],
+        amount: commands.Range[int, 1, 1000],
+        account: str | None = None,
+        guild: str | None = None,
+    ):
+        account = account.strip() if account else None
+        # The prefix form has one target slot: `guild:<name or ID>` names a guild.
+        if account and account.lower().startswith("guild:") and guild is None:
+            account, guild = None, account[len("guild:"):]
+        guild = guild.strip() if guild else None
+        if (account is None) == (guild is None):
+            await ctx.send("Give either an account (ID or username) or a guild.", ephemeral=True)
+            return
+        fields = {"Content": content.capitalize(), "Amount": amount}
+        # The server takes an account ID or a username, and refuses a value that is both.
+        fields.update({"Player": account} if account is not None else guild_fields(guild))
+        result = await self.request(ctx, "/cheat/guild-ticket", fields)
+        if result is None:
+            return
+        kind = "Guild Raid tickets" if content == "raid" else "Guild Conquest keys"
+        accounts = result.get("Accounts", [])
+        if result.get("Guild"):
+            target = guild_label(result["Guild"])
+        else:
+            target = f"account {accounts[0]['AccountId']}" if accounts else str(account)
+            if account and not account.isdigit():
+                target += f" ({account})"
+        embed = discord.Embed(
+            title=f"Added {amount} {kind} to {target}",
+            colour=settings.EMBED_COLOR,
+        )
+        lines = [f"Account {a['AccountId']}: now {a['NewValue']}" for a in accounts]
+        shown = "\n".join(lines[:25])
+        if len(lines) > 25:
+            shown += f"\n…and {len(lines) - 25} more"
+        embed.add_field(name=f"Players ({len(lines)})", value=shown or "None", inline=False)
+        embed.set_footer(text="Players see the new count when they reopen the content.")
+        await ctx.send(embed=embed)
 
 
 async def setup(client):

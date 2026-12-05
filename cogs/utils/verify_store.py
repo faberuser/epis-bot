@@ -30,7 +30,14 @@ CREATE TABLE IF NOT EXISTS verify_attempts (
     detail TEXT
 );
 CREATE INDEX IF NOT EXISTS verify_attempts_user ON verify_attempts (user_id, started_at);
+CREATE TABLE IF NOT EXISTS verify_threads (
+    thread_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    delete_at INTEGER
+);
 """
+# Columns added after the first release, created on older databases at startup.
+ADDED_COLUMNS = {"verify_attempts": ("typed_score INTEGER", "typed_total INTEGER")}
 
 
 class VerifyStore:
@@ -41,6 +48,11 @@ class VerifyStore:
         self.db.row_factory = sqlite3.Row
         with self.db:
             self.db.executescript(SCHEMA)
+            for table, columns in ADDED_COLUMNS.items():
+                have = {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
+                for column in columns:
+                    if column.split()[0] not in have:
+                        self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
     def close(self):
         self.db.close()
@@ -66,14 +78,17 @@ class VerifyStore:
             )
         return cursor.lastrowid or 0
 
-    def finish_attempt(self, attempt_id, now, result, english, rules, detail):
-        """english and rules are (score, total); rules is None when the test stopped before it."""
-        rules_score, rules_total = rules if rules else (None, None)
+    def finish_attempt(self, attempt_id, now, result, scores: dict, detail):
+        """scores maps each part reached ("english", "rules", "typed") to (score, total)."""
+        values = []
+        for section in ("english", "rules", "typed"):
+            values += scores.get(section, (None, None))
         with self.db:
             self.db.execute(
                 "UPDATE verify_attempts SET finished_at = ?, result = ?, english_score = ?,"
-                " english_total = ?, rules_score = ?, rules_total = ?, detail = ? WHERE id = ?",
-                (now, result, *english, rules_score, rules_total, json.dumps(detail), attempt_id),
+                " english_total = ?, rules_score = ?, rules_total = ?, typed_score = ?,"
+                " typed_total = ?, detail = ? WHERE id = ?",
+                (now, result, *values, json.dumps(detail), attempt_id),
             )
 
     def interrupt_unfinished(self) -> int:
@@ -83,6 +98,31 @@ class VerifyStore:
                 "UPDATE verify_attempts SET result = 'interrupted' WHERE result = 'in_progress'"
             )
         return cursor.rowcount
+
+    # Test threads, kept until deleted so a restart can't leave one behind.
+
+    def add_thread(self, thread_id, user_id):
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO verify_threads (thread_id, user_id) VALUES (?, ?)", (thread_id, user_id)
+            )
+
+    def schedule_thread(self, thread_id, delete_at):
+        with self.db:
+            self.db.execute("UPDATE verify_threads SET delete_at = ? WHERE thread_id = ?", (delete_at, thread_id))
+
+    def expire_open_threads(self, now):
+        """Threads of tests still running when the bot stopped: delete them now."""
+        with self.db:
+            self.db.execute("UPDATE verify_threads SET delete_at = ? WHERE delete_at IS NULL", (now,))
+
+    def due_threads(self, now) -> list[int]:
+        rows = self.db.execute("SELECT thread_id FROM verify_threads WHERE delete_at <= ?", (now,))
+        return [row["thread_id"] for row in rows]
+
+    def forget_thread(self, thread_id):
+        with self.db:
+            self.db.execute("DELETE FROM verify_threads WHERE thread_id = ?", (thread_id,))
 
     def record_pass(self, user_id, now, by=None):
         with self.db:

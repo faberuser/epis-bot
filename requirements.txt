@@ -6,3 +6,4 @@ py-expression-eval
 beautifultable==1.0.0
 fuzzywuzzy
 python-dotenv
+Pillow>=10.1

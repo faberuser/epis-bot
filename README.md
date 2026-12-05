@@ -11,9 +11,9 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - New tweets from [@kingsraid_msg](https://x.com/kingsraid_msg) and official [KING's RAID RE:VERSE Steam announcements](https://store.steampowered.com/news/app/3689540).
 - King's Raid Guide from KR Encyclopedia (the bot need to be in the server).
 - Softcap and other things.
-- GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss.
-- New-member verification: a timed English test and a rules/install quiz before members see the server.
-- Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`.
+- GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss, `gm guild-reset <guild> [all|raid|conquest]` to restore a guild's Guild Raid/Conquest bosses to full HP, and `gm guild-ticket <raid|conquest> <amount> <account ID | username | guild:<name or ID>>` to add Guild Raid tickets or Conquest keys to a player or every member of a guild.
+- New-member verification: a timed English test, typed reading questions and a rules/install quiz before members see the server.
+- Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`, or the same commands as `e.account <verify|create|link|list|delete>`. The prefix commands that take a password, ask for confirmation or show accounts answer with a button only that member can press, which opens the same private form or reply.
 - `/say` for members with Manage Server: post as the bot, with Discord markdown, typed in a form or from an attached `.md`/`.txt` file (longer text is split into several messages). Pings are off unless `allow_mentions` is on. `/say-edit <message link>` edits a message the bot posted. `e.say [#channel] <text>` (or with a file attached) does the same from a normal message, which keeps markdown and line breaks as typed; it never pings.
 
 ## Installations
@@ -55,13 +55,18 @@ All settings come from environment variables. For local development, `settings.p
 | `GM_CHANNEL_IDS`         | Comma-separated channel IDs where `gm` commands run, e.g. `123456789012345678,234567890123456789`. Blank disables GM commands.                                         |
 | `VERIFY_GUILD_ID`        | Server where new members must pass verification. Blank disables it.                                                                                                    |
 | `VERIFY_MEMBER_ROLE_ID`  | Role given on passing; every channel except the verification channel should need it. Blank disables verification.                                                    |
-| `VERIFY_LOG_CHANNEL_ID`  | Optional channel for pass/fail reports with scores and answer times. Blank disables reports.                                                                           |
+| `VERIFY_LOG_CHANNEL_ID`  | Optional channel for pass/fail reports with scores, answer times and every question with the member's answer. Blank disables reports.                                                                           |
 | `VERIFY_QUESTIONS_PATH`  | Private question bank, defaults to `data/verify/questions.json`. Never commit it; see [New-member verification](#new-member-verification).                            |
 | `VERIFY_ENGLISH_PASS`    | Pass mark for the English part, in percent; defaults to `60`.                                                                                                          |
 | `VERIFY_RULES_PASS`      | Pass mark for the rules and install part, in percent; defaults to `60`.                                                                                                |
 | `VERIFY_ENGLISH_QUESTIONS` | English questions per test, drawn at random from the bank; defaults to `10`.                                                                                         |
 | `VERIFY_RULES_QUESTIONS` | Rules questions per test, drawn at random; defaults to `10`, and `0` asks all of them.                                                                                                          |
 | `VERIFY_QUESTION_SECONDS` | Time for each question, at least `10`; defaults to `30`.                                                                                                              |
+| `VERIFY_TYPED_PASS`      | Pass mark for the typed-answer part, in percent; defaults to `60`. |
+| `VERIFY_TYPED_QUESTIONS` | Typed-answer questions per test, drawn at random; defaults to `10`, and `0` asks all of them. The part is skipped when the bank has no `typed` list. |
+| `VERIFY_TYPED_SECONDS`   | Time for each typed-answer question, at least `15`; defaults to `60`. |
+| `VERIFY_QUESTION_IMAGES` | `1` (default) shows each question as a picture with light noise, so it can't be copied as text into a chatbot; `0` shows plain text. |
+| `VERIFY_THREAD_KEEP_MINUTES` | Minutes a finished test's private thread stays, so the member can read the result; defaults to `10`. |
 | `VERIFY_MIN_ACCOUNT_AGE_DAYS` | Minimum Discord account age before testing; defaults to `30`.                                                                                                     |
 | `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
 | `GAME_SERVERS`           | JSON list of game servers for `/account`, e.g. `[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]`: each server's private GM listener and `SPRK_GM_KEY`, plus an optional `"max_accounts"`: accounts per member on that server. Blank uses `GM_SERVER` and `GM_KEY` as one server. Needs verification. |
@@ -69,12 +74,12 @@ All settings come from environment variables. For local development, `settings.p
 
 ## New-member verification
 
-Members press **Start verification** in the verification channel and answer in private messages only they can see: English questions first, then questions about the server rules and install guide. Each question is timed, and the answer order is shuffled. Passing both parts gives the member role. Failing shows only the scores, never which answers were wrong, and starts a cooldown that grows with each failure. Passes, cooldowns and blocks are kept per Discord account, so leaving and rejoining changes nothing; a member who passed gets the role back on rejoining.
+Members press **Start verification** in the verification channel, and the bot opens a private thread only they and moderators can see: English questions first, then reading questions answered by typing a normal message in the thread, then questions about the server rules and install guide. Each question is timed, and the answer order is shuffled. Passing every part gives the member role. The thread is locked when the test ends and deleted `VERIFY_THREAD_KEEP_MINUTES` later; the log channel gets the scores with the whole test, every question and answer, as an attached text file. Failing shows only the scores, never which answers were wrong, and starts a cooldown that grows with each failure. Passes, cooldowns and blocks are kept per Discord account, so leaving and rejoining changes nothing; a member who passed gets the role back on rejoining.
 
 ### Setup
 
 1. In the [Developer Portal](https://discord.com/developers/applications), enable **Server Members Intent** for the bot. The bot asks for it once verification is configured and won't connect without it.
-2. Give the bot **Manage Roles** and move its role above the member role.
+2. Give the bot **Manage Roles** and move its role above the member role. In the verification channel, give the bot **Create Private Threads**, **Send Messages in Threads** and **Manage Threads**, and give members **Send Messages in Threads** (they don't need Send Messages or Create Threads there). **Message Content Intent** must be on in the Developer Portal, so the bot can read typed answers.
 3. Make every channel except the verification channel (and, if members should read them first, the rules and install channels) require the member role. Setting the server's verification level to **Highest** (verified phone number) also makes alternative accounts costlier.
 4. Set `VERIFY_GUILD_ID`, `VERIFY_MEMBER_ROLE_ID` and optionally `VERIFY_LOG_CHANNEL_ID`, then restart.
 5. Upload the question bank (below), then run `verify panel` in the verification channel.
@@ -82,6 +87,8 @@ Members press **Start verification** in the verification channel and answer in p
 ### The question bank
 
 The questions and answers are private: they are not in this repository or the Docker image (which copies only the files `.dockerignore` lists), so testers can't look them up. Write the bank following [verify-questions.example.json](verify-questions.example.json): an `english` list and a `rules` list, each question with a unique `id`, the `question`, 2 to 5 `choices`, and the `answer`, written as one of the choices (capitals don't matter). An optional `source` is shown under the question as a credit line, e.g. `Text: Simple English Wikipedia, CC BY-SA 4.0` for adapted Wikipedia passages. Keep your copy at `data/verify/questions.json`, which Git ignores.
+
+An optional `typed` list adds a part between English and rules where members type each answer instead of choosing one, usually about a short passage shown in the question. A typed question has no `choices`; it is right when the answer either matches one of its `answers` exactly (capitals, spaces and punctuation ignored), or holds at least one word from **every** group in `keywords` and none of the words in `reject` (e.g. `"keywords": [["mother", "mom", "mum"]], "reject": ["father"]` accepts "his mom drove him"). A plural `s` still matches. Questions with the same `group` (the same passage) are never asked in one test. Keep `reject` to words a right answer wouldn't use. The moderator log shows what each member typed.
 
 With the Docker deployment, put it on the host at `/root/epis-bot/data/verify/questions.json` (the bot's data folder, see [Docker data folder](#docker-data-folder)), readable by the bot's user:
 
@@ -96,14 +103,14 @@ Then run `verify reload` in the server; no restart is needed. If the file is inv
 
 Members with Manage Roles in the verification server can use `verify panel`, `verify status <user>`, `verify pass <member>`, `verify revoke <member>`, `verify reset <user>` (clear failures, cooldown and block), `verify block <user>` and `verify reload`. Records are kept in `data/verify/state.sqlite3`.
 
-When turning verification on in a server that already has members, run `verify grant-existing` once: it shows how many members would get the role, and with `confirm: True` gives it to everyone already there (not bots or blocked users) and records them as verified. It respects Discord's rate limits, so a few thousand members take a while; progress is posted in the channel. Run it again to retry anyone it missed.
+When turning verification on in a server that already has members, run `verify grant-existing` once: it shows how many members would get the role, and with `e.verify grant-existing true` gives it to everyone already there (not bots or blocked users) and records them as verified. It respects Discord's rate limits, so a few thousand members take a while; progress is posted in the channel. Run it again to retry anyone it missed.
 
 ## Game accounts
 
-Verified members (with the member role) manage their sprk accounts with slash commands; everything they see is private to them:
+Verified members (with the member role) manage their sprk accounts with `/account` or the same commands as `e.account …`; everything they see is private to them:
 
 - `/account create <server>` and `/account link <server>` open a form for a username and password. Creating works while public registration is closed; linking needs the account's password.
-- `/account verify <code>` confirms the code SprkLauncher shows when a game server has `SPRK_DISCORD_CHECKS=1`: signing up in the launcher, or signing in with a newer account that isn't linked yet. It creates or links that account for the member, and the launcher then signs in by itself. The bot tries each server in `GAME_SERVERS` until one knows the code. Players with an old account can also link it by choice with the launcher's **Link to Discord** button, which shows the same kind of code.
+- `e.account verify <code>` (what SprkLauncher tells players to type; `/account verify <code>` works too) confirms the code SprkLauncher shows when a game server has `SPRK_DISCORD_CHECKS=1`: signing up in the launcher, or signing in with a newer account that isn't linked yet. It creates or links that account for the member, and the launcher then signs in by itself. The bot tries each server in `GAME_SERVERS` until one knows the code. Players with an old account can also link it by choice with the launcher's **Link to Discord** button, which shows the same kind of code. The prefix command deletes the member's message at once, since whoever confirms a code first gets the link, then answers in the channel briefly and sends the account details by DM.
 - `/account list` shows their accounts on every server, free slots, and when a deleted account's slot frees up.
 - `/account delete <server> <username>` deletes an account and its save after a confirmation.
 
@@ -113,7 +120,7 @@ Suspensions and missing links only refuse logins once a game server runs with `S
 
 Moderators (Manage Roles) have `/account-admin`: `list <user>`, `whois <server> <username>`, `exempt <server> <username> <reason>` for moderator and test accounts that should skip the Discord checks, `unexempt`, and `status`.
 
-These are slash commands only: after deploying, the bot owner runs `sync guild` (or `sync global`) once so Discord shows them.
+`/account` and `/account-admin` are the bot's only slash commands besides the general ones: after deploying, the bot owner runs `e.sync` (or `e.sync global`) once so Discord shows them. The `gm` and `verify` commands are prefix commands only (`e.gm …`, `e.verify …`).
 
 ## Docker data folder
 

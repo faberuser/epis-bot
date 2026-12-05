@@ -1,13 +1,18 @@
-"""New-member verification: a short English test, then a server rules and install quiz.
+"""New-member verification: a short English test, reading questions answered by
+typing (when the bank has them), then a server rules and install quiz.
 
-Members press Start on the panel in the verification channel and answer in private
-(ephemeral) messages, one timed question at a time. Passing grants
+Members press Start on the panel in the verification channel, and the bot opens a
+private thread only they and moderators can see. Questions come one at a time, each
+timed: letter buttons for multiple choice, and an ordinary message in the thread for
+a typed answer. The thread is deleted a few minutes after the test. Passing grants
 VERIFY_MEMBER_ROLE_ID; failing starts a cooldown that grows with each failure and
 survives leaving and rejoining. Questions come from the private bank at
 VERIFY_QUESTIONS_PATH, which is uploaded to the host and never committed.
 Members never see which questions they got wrong, only their section scores.
 """
 
+import asyncio
+import io
 import logging
 import secrets
 import statistics
@@ -15,12 +20,21 @@ import time
 from dataclasses import dataclass, field
 
 import discord
-from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 import settings
 
-from ..utils.verify_bank import LETTERS, BankError, Drawn, draw, load_bank
+from ..utils.verify_bank import (
+    LETTERS,
+    MAX_TYPED_LENGTH,
+    SECTIONS,
+    BankError,
+    Drawn,
+    draw,
+    load_bank,
+)
+from ..utils.verify_image import plain as plain_text
+from ..utils.verify_image import render
 from ..utils.verify_store import VerifyStore
 
 log = logging.getLogger(__name__)
@@ -28,7 +42,7 @@ log = logging.getLogger(__name__)
 DATABASE = settings.VERIFY_QUESTIONS_PATH.parent / "state.sqlite3"
 GRACE_SECONDS = 2  # allowance for network delay on each question's timer
 INTRO_SECONDS = 600  # how long the Begin button waits
-SECTION_TITLES = {"english": "Part 1 · English", "rules": "Part 2 · Rules and install guide"}
+SECTION_NAMES = {"english": "English", "rules": "Rules and install guide", "typed": "Written answers"}
 PASS_COLOUR = discord.Colour.green()
 FAIL_COLOUR = discord.Colour.red()
 rng = secrets.SystemRandom()
@@ -39,7 +53,15 @@ def passes(score, total, percent) -> bool:
 
 
 def pass_marks() -> dict[str, int]:
-    return {"english": settings.VERIFY_ENGLISH_PASS, "rules": settings.VERIFY_RULES_PASS}
+    return {
+        "english": settings.VERIFY_ENGLISH_PASS,
+        "rules": settings.VERIFY_RULES_PASS,
+        "typed": settings.VERIFY_TYPED_PASS,
+    }
+
+
+def question_seconds(section: str) -> int:
+    return settings.VERIFY_TYPED_SECONDS if section == "typed" else settings.VERIFY_QUESTION_SECONDS
 
 
 @dataclass(eq=False)
@@ -51,8 +73,13 @@ class Session:
     attempt_id: int = 0
     started_at: float = 0.0
     shown_at: float = 0.0
-    interaction: discord.Interaction | None = None
+    thread: discord.Thread | None = None
+    asked: int = 0  # counts questions shown, so a late button or timer is ignored
+    answered: bool = True  # the question on screen has its answer (or none is shown)
+    message: discord.Message | None = None  # the question on screen
+    prompt: str = ""  # the question's text once answered, without the countdown
     view: discord.ui.View | None = None
+    timer: asyncio.Task | None = None
     results: list[dict] = field(default_factory=list)
 
     @property
@@ -63,11 +90,23 @@ class Session:
         correct = sum(r["correct"] for r in self.results if r["section"] == section)
         return correct, len(self.parts[section])
 
-    def remaining(self) -> int:
-        """Questions still to come, including the one on screen."""
-        if self.section == "english":
-            return len(self.parts["english"]) - self.index + len(self.parts["rules"])
-        return len(self.parts["rules"]) - self.index
+    @property
+    def order(self) -> list[str]:
+        """The parts this test has, in the order they're asked."""
+        return [section for section in SECTIONS if self.parts.get(section)]
+
+    def title(self) -> str:
+        number = self.order.index(self.section) + 1
+        return f"Part {number} · {SECTION_NAMES[self.section]}"
+
+    def seconds_left(self) -> int:
+        """Longest the rest of the test can take, from the question on screen."""
+        order = self.order
+        here = order.index(self.section)
+        total = (len(self.parts[self.section]) - self.index) * (question_seconds(self.section) + GRACE_SECONDS)
+        for section in order[here + 1:]:
+            total += len(self.parts[section]) * (question_seconds(section) + GRACE_SECONDS)
+        return total
 
 
 class StartView(discord.ui.View):
@@ -84,11 +123,24 @@ class StartView(discord.ui.View):
         await self.cog.start(interaction)
 
 
-class IntroView(discord.ui.View):
-    def __init__(self, cog: "Verification", session: Session):
-        super().__init__(timeout=INTRO_SECONDS)
+class MemberView(discord.ui.View):
+    """Buttons in a member's test thread, which moderators can see but not press."""
+
+    def __init__(self, cog: "Verification", session: Session, timeout: float | None):
+        super().__init__(timeout=timeout)
         self.cog = cog
         self.session = session
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.session.user_id:
+            return True
+        await reply(interaction, "Only the member taking this test can answer it.")
+        return False
+
+
+class IntroView(MemberView):
+    def __init__(self, cog: "Verification", session: Session):
+        super().__init__(cog, session, INTRO_SECONDS)
 
     @discord.ui.button(label="Begin", style=discord.ButtonStyle.primary)
     async def begin(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -96,31 +148,61 @@ class IntroView(discord.ui.View):
         await self.cog.begin(self.session, interaction)
 
     async def on_timeout(self):
-        self.cog.discard(self.session)
+        await self.cog.discard(self.session)
 
 
-class QuestionView(discord.ui.View):
-    def __init__(self, cog: "Verification", session: Session, count: int):
-        super().__init__(timeout=settings.VERIFY_QUESTION_SECONDS + GRACE_SECONDS)
-        self.cog = cog
-        self.session = session
-        for index in range(count):
+class QuestionView(MemberView):
+    """A multiple-choice question's letter buttons; the session's timer ends the question."""
+
+    def __init__(self, cog: "Verification", session: Session, drawn: Drawn):
+        super().__init__(cog, session, None)
+        asked = session.asked
+        for index in range(len(drawn.choices)):
             button = discord.ui.Button(label=LETTERS[index], style=discord.ButtonStyle.secondary)
-            button.callback = self._choose(index)
+            button.callback = self._choose(asked, index)
             self.add_item(button)
 
-    def _choose(self, index):
+    def _choose(self, asked, index):
         async def callback(interaction: discord.Interaction):
-            await self.cog.answer(self.session, self, interaction, index)
+            await self.cog.answer(self.session, asked, interaction, index)
 
         return callback
-
-    async def on_timeout(self):
-        await self.cog.answer(self.session, self, None, None)
 
 
 async def reply(interaction: discord.Interaction, text: str):
     await interaction.response.send_message(text, ephemeral=True)
+
+
+def drawn_by_id(session: Session) -> dict[str, Drawn]:
+    return {drawn.question.id: drawn for part in session.parts.values() for drawn in part}
+
+
+def transcript_text(session: Session) -> str:
+    """The whole test as plain text: each question in full, the choices and the answers."""
+    drawn = drawn_by_id(session)
+    out = [f"Verification test of Discord user {session.user_id} (attempt {session.attempt_id})", ""]
+    for section in session.order:
+        results = [r for r in session.results if r["section"] == section]
+        if not results:
+            continue
+        out += [f"== {SECTION_NAMES[section]} ==", ""]
+        for number, result in enumerate(results, 1):
+            shown = drawn[result["id"]]
+            verdict = "right" if result["correct"] else "wrong" if result["answered"] else "no answer in time"
+            out.append(f"{number}. [{result['id']}] {verdict}, {result['seconds']} s")
+            out += ["   " + line for line in plain_text(shown.question.text).split("\n")]
+            for letter, choice in zip(LETTERS, shown.choices):
+                marks = []
+                if choice == result.get("choice"):
+                    marks.append("chosen")
+                if choice == shown.question.answer:
+                    marks.append("right")
+                out.append(f"   {letter}. {choice}" + (f"   <- {', '.join(marks)}" if marks else ""))
+            if shown.question.typed:
+                out.append(f"   Typed: {result.get('typed', '(nothing)')}")
+                out.append(f"   Expected: {shown.question.answer}")
+            out.append("")
+    return "\n".join(out)
 
 
 class Verification(commands.Cog):
@@ -135,11 +217,35 @@ class Verification(commands.Cog):
         stale = self.store.interrupt_unfinished()
         if stale:
             log.info("Marked %d unfinished verification attempts as interrupted.", stale)
+        # Threads of tests a restart cut off are no use: delete them now.
+        self.store.expire_open_threads(int(time.time()))
         self.reload_bank()
         self.bot.add_view(StartView(self))
+        self.delete_threads.start()
 
     async def cog_unload(self):
+        self.delete_threads.cancel()
+        for session in self.sessions.values():
+            if session.timer is not None:
+                session.timer.cancel()
         self.store.close()
+
+    @tasks.loop(minutes=1)
+    async def delete_threads(self):
+        """Delete test threads whose time is up."""
+        for thread_id in self.store.due_threads(int(time.time())):
+            try:
+                channel = self.bot.get_channel(thread_id) or await self.bot.fetch_channel(thread_id)
+                await channel.delete()  # type: ignore[union-attr]
+            except discord.NotFound:
+                pass
+            except discord.HTTPException as error:
+                log.warning("Could not delete verification thread %s: %s", thread_id, error)
+            self.store.forget_thread(thread_id)
+
+    @delete_threads.before_loop
+    async def before_delete_threads(self):
+        await self.bot.wait_until_ready()
 
     async def cog_check(self, ctx):
         # Moderator commands: only in the verification server, for members who manage roles.
@@ -159,9 +265,10 @@ class Verification(commands.Cog):
             return str(error)
         self.bank = bank
         log.info(
-            "Loaded %d English and %d rules verification questions.",
+            "Loaded %d English, %d rules and %d typed verification questions.",
             len(bank["english"]),
             len(bank["rules"]),
+            len(bank["typed"]),
         )
         return None
 
@@ -207,139 +314,274 @@ class Verification(commands.Cog):
             )
         existing = self.sessions.get(member.id)
         if existing is not None:
-            ends = now + existing.remaining() * (settings.VERIFY_QUESTION_SECONDS + GRACE_SECONDS)
+            where = f" in {existing.thread.mention}" if existing.thread else ""
+            if not existing.attempt_id:
+                return await reply(interaction, f"You already have a test open{where}. Press **Begin** there.")
+            ends = now + existing.seconds_left()
             return await reply(
                 interaction,
-                f"You already have a test open. Finish it, or it will end by itself <t:{ends}:R>.",
+                f"You already have a test open{where}. Finish it, or it will end by itself <t:{ends}:R>.",
             )
         if self.bank is None:
             return await reply(interaction, "Verification isn't available right now. Please tell a moderator.")
+        channel = interaction.channel
+        if not isinstance(channel, discord.TextChannel):
+            return await reply(interaction, "This button only works in the verification channel.")
 
         session = Session(
             member.id,
             {
                 "english": draw(self.bank["english"], settings.VERIFY_ENGLISH_QUESTIONS, rng),
                 "rules": draw(self.bank["rules"], settings.VERIFY_RULES_QUESTIONS, rng),
+                "typed": draw(self.bank.get("typed", ()), settings.VERIFY_TYPED_QUESTIONS, rng),
             },
         )
         self.sessions[member.id] = session
-        english, rules = len(session.parts["english"]), len(session.parts["rules"])
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            thread = await channel.create_thread(
+                name=f"Verification · {member.name}"[:100],
+                type=discord.ChannelType.private_thread,
+                invitable=False,
+                auto_archive_duration=60,
+                reason=f"Verification test for {member} ({member.id})",
+            )
+            self.store.add_thread(thread.id, member.id)
+            session.thread = thread
+            await thread.add_user(member)
+        except discord.HTTPException as error:
+            log.error("Could not open a verification thread for %s: %s", member.id, error)
+            await self.discard(session)
+            await interaction.followup.send(
+                "I couldn't open your test. Please tell a moderator.", ephemeral=True
+            )
+            return
+        marks = pass_marks()
+        parts = "\n".join(
+            f"**Part {number}. {SECTION_NAMES[section]}**: {len(session.parts[section])} questions, "
+            f"**{question_seconds(section)} seconds** each, pass mark **{marks[section]}%**"
+            + (" (you type each answer)" if section == "typed" else "")
+            for number, section in enumerate(session.order, 1)
+        )
         embed = discord.Embed(
             title="Verification test",
             colour=settings.EMBED_COLOR,
             description=(
-                f"You'll answer **{english}** English questions, then **{rules}** questions "
-                "about the server rules and the install guide.\n\n"
-                f"• You have **{settings.VERIFY_QUESTION_SECONDS} seconds** for each question. "
-                "A question you don't answer in time counts as wrong.\n"
-                f"• To pass, you need **{settings.VERIFY_ENGLISH_PASS}%** in the English part "
-                f"and **{settings.VERIFY_RULES_PASS}%** in the rules part.\n"
-                "• If you don't pass, you must wait before trying again, longer each time.\n"
-                "• Keep this message open. If you dismiss it, you can't get the test back.\n\n"
-                "Read the rules and the install guide first. Press **Begin** when you're ready."
+                f"{parts}\n\n"
+                "• This thread is private: only you and the moderators can see it.\n"
+                "• Multiple-choice questions: press the letter of your answer.\n"
+                "• Typed questions: send your answer here as a normal message, in a few words.\n"
+                "• A question you don't answer in time counts as wrong.\n"
+                "• You must pass every part. If you don't pass, you must wait before trying again, "
+                "longer each time.\n\n"
+                f"Read the rules and the install guide first. Press **Begin** when you're ready, "
+                f"within {INTRO_SECONDS // 60} minutes."
             ),
         )
-        await interaction.response.send_message(
-            embed=embed, view=IntroView(self, session), ephemeral=True
-        )
+        try:
+            await thread.send(
+                content=member.mention,
+                embed=embed,
+                view=IntroView(self, session),
+                allowed_mentions=discord.AllowedMentions(users=[member]),
+            )
+        except discord.HTTPException as error:
+            log.error("Could not post in verification thread %s: %s", thread.id, error)
+            await self.discard(session)
+            await interaction.followup.send("I couldn't open your test. Please tell a moderator.", ephemeral=True)
+            return
+        await interaction.followup.send(f"Your test is ready in {thread.mention}.", ephemeral=True)
 
-    def discard(self, session: Session):
-        """Drop a test that was never begun."""
+    async def discard(self, session: Session):
+        """Drop a test that was never begun, and its thread."""
         if not session.attempt_id and self.sessions.get(session.user_id) is session:
             del self.sessions[session.user_id]
+            if session.thread is not None:
+                await self.close_thread(session.thread, 0)
+
+    async def close_thread(self, thread: discord.Thread, keep_minutes: int):
+        """Lock a test thread so nothing more is posted, and delete it later."""
+        self.store.schedule_thread(thread.id, int(time.time()) + keep_minutes * 60)
+        if keep_minutes:
+            try:
+                await thread.edit(locked=True, reason="Verification test over")
+            except discord.HTTPException as error:
+                log.warning("Could not lock verification thread %s: %s", thread.id, error)
 
     async def begin(self, session: Session, interaction: discord.Interaction):
-        if self.sessions.get(session.user_id) is not session:
-            await interaction.response.edit_message(
-                content="This test has expired. Press **Start verification** again.",
-                embed=None,
-                view=None,
-            )
+        if self.sessions.get(session.user_id) is not session or session.attempt_id:
+            await interaction.response.edit_message(view=None)
             return
+        await interaction.response.edit_message(view=None)
         session.attempt_id = self.store.start_attempt(session.user_id, int(time.time()))
         session.started_at = time.monotonic()
-        await self.show(session, interaction)
+        await self.show(session)
 
-    async def edit(self, session: Session, interaction: discord.Interaction | None, **fields):
-        """Update the member's test message, from a button press or after a timeout."""
+    async def post(self, session: Session, **fields) -> discord.Message | None:
+        assert session.thread is not None
         try:
-            if interaction is not None:
-                session.interaction = interaction
-                await interaction.response.edit_message(**fields)
-            elif session.interaction is not None:
-                await session.interaction.edit_original_response(**fields)
+            return await session.thread.send(**fields)
         except discord.HTTPException as error:
-            log.warning("Could not update the verification message for %s: %s", session.user_id, error)
+            log.warning("Could not post in the verification thread of %s: %s", session.user_id, error)
+            return None
 
-    async def show(self, session: Session, interaction: discord.Interaction | None):
+    async def picture(self, drawn: Drawn) -> discord.File | None:
+        """The question drawn as a picture, or None to show it as text."""
+        if not settings.VERIFY_QUESTION_IMAGES:
+            return None
+        try:
+            png = await asyncio.to_thread(render, drawn.question.text, drawn.choices, LETTERS)
+        except Exception:
+            log.exception("Could not draw verification question %s; showing it as text.", drawn.question.id)
+            return None
+        return discord.File(io.BytesIO(png), filename="question.png")
+
+    async def show(self, session: Session):
         drawn = session.current
-        view = QuestionView(self, session, len(drawn.choices))
+        # Drawn before the timer starts, so the time it takes isn't the member's.
+        picture = await self.picture(drawn)
+        session.asked += 1
+        view = None if drawn.question.typed else QuestionView(self, session, drawn)
         session.view = view
-        session.shown_at = time.monotonic()
-        deadline = int(time.time()) + settings.VERIFY_QUESTION_SECONDS
-        choices = "\n".join(f"**{LETTERS[i]}.** {choice}" for i, choice in enumerate(drawn.choices))
+        deadline = int(time.time()) + question_seconds(session.section)
+        if drawn.question.typed:
+            how = "**Send your answer in this thread** as a normal message, in a few words, using the text."
+        elif picture is not None:
+            how = "Press the letter of your answer."
+        else:
+            how = "\n".join(f"**{LETTERS[i]}.** {choice}" for i, choice in enumerate(drawn.choices))
+        question = "" if picture is not None else f"{drawn.question.text}\n\n"
+        # A text-only multiple-choice question keeps its choices listed once answered.
+        session.prompt = question + (f"{how}\n\n" if picture is None and drawn.choices else "")
         embed = discord.Embed(
-            title=f"{SECTION_TITLES[session.section]} · "
+            title=f"{session.title()} · "
             f"Question {session.index + 1} of {len(session.parts[session.section])}",
-            description=f"{drawn.question.text}\n\n{choices}\n\nTime runs out <t:{deadline}:R>.",
+            description=f"{question}{how}\n\nTime runs out <t:{deadline}:R>.",
             colour=settings.EMBED_COLOR,
         )
+        if picture is not None:
+            embed.set_image(url="attachment://question.png")
         if drawn.question.source:
             embed.set_footer(text=drawn.question.source)
-        await self.edit(session, interaction, content=None, embed=embed, view=view)
+        fields = {"embed": embed, "files": [picture] if picture is not None else []}
+        if view is not None:
+            fields["view"] = view
+        message = await self.post(session, **fields)
+        if message is None:
+            if self.sessions.get(session.user_id) is session:
+                # The thread is gone (deleted, or the bot lost access): end the test without
+                # counting it against the member.
+                log.warning("Ending the verification test of %s: its thread is unreachable.", session.user_id)
+                self.sessions.pop(session.user_id, None)
+                self.store.finish_attempt(
+                    session.attempt_id, int(time.time()), "interrupted", {}, session.results
+                )
+                if session.thread is not None:
+                    self.store.schedule_thread(session.thread.id, int(time.time()))
+            return
+        session.message = message
+        session.shown_at = time.monotonic()
+        session.answered = False
+        session.timer = asyncio.create_task(self.time_out(session, session.asked))
+
+    async def time_out(self, session: Session, asked: int):
+        await asyncio.sleep(question_seconds(session.section) + GRACE_SECONDS)
+        await self.answer(session, asked, None, None)
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        """A typed answer: the member's message in their test thread."""
+        if message.author.bot or not isinstance(message.channel, discord.Thread):
+            return
+        session = self.sessions.get(message.author.id)
+        if (
+            session is None
+            or session.thread is None
+            or message.channel.id != session.thread.id
+            or session.answered
+            or not session.current.question.typed
+            or not message.content.strip()
+        ):
+            return
+        await self.answer(session, session.asked, None, message.content.strip()[:MAX_TYPED_LENGTH])
 
     async def answer(
         self,
         session: Session,
-        view: discord.ui.View,
+        asked: int,
         interaction: discord.Interaction | None,
-        index: int | None,
+        response: int | str | None,
     ):
-        """Record a choice, or a timeout when index is None, and move on."""
-        if session.view is not view or self.sessions.get(session.user_id) is not session:
+        """Record a choice's index or a typed answer, or a timeout when None, and move on."""
+        if session.asked != asked or session.answered or self.sessions.get(session.user_id) is not session:
             if interaction is not None:
                 await interaction.response.defer()  # a button from an old question
             return
-        session.view = None
-        view.stop()
+        session.answered = True
+        if session.timer is not None and session.timer is not asyncio.current_task():
+            session.timer.cancel()
+        session.timer = None
+        if session.view is not None:
+            session.view.stop()
+            session.view = None
         seconds = time.monotonic() - session.shown_at
-        answered = index is not None and seconds <= settings.VERIFY_QUESTION_SECONDS + GRACE_SECONDS
-        session.results.append(
-            {
-                "id": session.current.question.id,
-                "section": session.section,
-                "answered": answered,
-                "correct": answered and index is not None and session.current.is_correct(index),
-                "seconds": round(min(seconds, settings.VERIFY_QUESTION_SECONDS + GRACE_SECONDS), 1),
-            }
-        )
-        await self.advance(session, interaction)
+        limit = question_seconds(session.section) + GRACE_SECONDS
+        answered = response is not None and seconds <= limit
+        drawn = session.current
+        result = {
+            "id": drawn.question.id,
+            "section": session.section,
+            "answered": answered,
+            "correct": answered and response is not None and drawn.is_correct(response),
+            "seconds": round(min(seconds, limit), 1),
+        }
+        if isinstance(response, str):
+            result["typed"] = response  # kept for moderators to review
+        elif response is not None:
+            result["choice"] = drawn.choices[response]
+        session.results.append(result)
+        # Take the buttons and the countdown off the question just answered.
+        closed: dict = {"view": None}
+        shown = session.message.embeds[0].copy() if session.message and session.message.embeds else None
+        if shown is not None:
+            shown.description = session.prompt + ("Answered." if response is not None else "⏰ Time ran out.")
+            closed["embed"] = shown
+        try:
+            if interaction is not None:
+                await interaction.response.edit_message(**closed)
+            elif session.message is not None:
+                await session.message.edit(**closed)
+        except discord.HTTPException:
+            pass
+        await self.advance(session)
 
-    async def advance(self, session: Session, interaction: discord.Interaction | None):
+    async def advance(self, session: Session):
         session.index += 1
         if session.index < len(session.parts[session.section]):
-            return await self.show(session, interaction)
+            return await self.show(session)
         score, total = session.score(session.section)
         if not passes(score, total, pass_marks()[session.section]):
-            return await self.finish(session, interaction, passed=False)
-        if session.section == "english":
-            session.section, session.index = "rules", 0
-            return await self.show(session, interaction)
-        await self.finish(session, interaction, passed=True)
+            return await self.finish(session, passed=False)
+        order = session.order
+        here = order.index(session.section)
+        if here + 1 < len(order):
+            session.section, session.index = order[here + 1], 0
+            return await self.show(session)
+        await self.finish(session, passed=True)
 
-    async def finish(self, session: Session, interaction: discord.Interaction | None, passed: bool):
+    async def finish(self, session: Session, passed: bool):
         self.sessions.pop(session.user_id, None)
         now = int(time.time())
-        english = session.score("english")
-        rules = session.score("rules") if session.section == "rules" else None
+        order = session.order
+        reached = {s: session.score(s) for s in order[: order.index(session.section) + 1]}
         self.store.finish_attempt(
-            session.attempt_id, now, "passed" if passed else "failed", english, rules, session.results
+            session.attempt_id, now, "passed" if passed else "failed", reached, session.results
         )
-        scores = [f"English: **{english[0]}/{english[1]}** (pass mark {settings.VERIFY_ENGLISH_PASS}%)"]
-        if rules:
-            scores.append(
-                f"Rules and install guide: **{rules[0]}/{rules[1]}** (pass mark {settings.VERIFY_RULES_PASS}%)"
-            )
+        marks = pass_marks()
+        scores = [
+            f"{SECTION_NAMES[s]}: **{score}/{total}** (pass mark {marks[s]}%)"
+            for s, (score, total) in reached.items()
+        ]
         guild = self.bot.get_guild(settings.VERIFY_GUILD_ID)
         member = guild.get_member(session.user_id) if guild else None
         granted = None
@@ -367,8 +609,12 @@ class Verification(commands.Cog):
                 ),
             )
         embed.add_field(name="Your scores", value="\n".join(scores), inline=False)
-        await self.edit(session, interaction, content=None, embed=embed, view=None)
-        await self.log_attempt(session, member, passed, english, rules, granted)
+        keep = settings.VERIFY_THREAD_KEEP_MINUTES
+        embed.set_footer(text=f"This thread is deleted in {keep} minute{'s' if keep != 1 else ''}.")
+        await self.post(session, embed=embed)
+        if session.thread is not None:
+            await self.close_thread(session.thread, keep)
+        await self.log_attempt(session, member, passed, reached, granted)
 
     async def grant(self, member: discord.Member, reason: str) -> bool:
         role = member.guild.get_role(settings.VERIFY_MEMBER_ROLE_ID)
@@ -386,19 +632,21 @@ class Verification(commands.Cog):
 
     # Moderator log
 
-    async def log_event(self, embed: discord.Embed):
+    async def log_event(self, embed: discord.Embed | None = None, **fields):
         if not settings.VERIFY_LOG_CHANNEL_ID:
             return
         channel = self.bot.get_channel(settings.VERIFY_LOG_CHANNEL_ID)
         if not isinstance(channel, (discord.TextChannel, discord.Thread)):
             log.warning("Verification log channel %s not found.", settings.VERIFY_LOG_CHANNEL_ID)
             return
+        if embed is not None:
+            fields["embed"] = embed
         try:
-            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(**fields, allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException as error:
             log.warning("Could not post to the verification log: %s", error)
 
-    async def log_attempt(self, session, member, passed, english, rules, granted):
+    async def log_attempt(self, session, member, passed, reached, granted):
         answered = [r["seconds"] for r in session.results if r["answered"]]
         embed = discord.Embed(
             title="Verification passed" if passed else "Verification failed",
@@ -411,8 +659,9 @@ class Verification(commands.Cog):
             )
         else:
             embed.add_field(name="Member", value="Left the server during the test")
-        embed.add_field(name="English", value=f"{english[0]}/{english[1]}")
-        embed.add_field(name="Rules", value=f"{rules[0]}/{rules[1]}" if rules else "Not reached")
+        for section in session.order:
+            score = reached.get(section)
+            embed.add_field(name=SECTION_NAMES[section], value=f"{score[0]}/{score[1]}" if score else "Not reached")
         embed.add_field(name="Took", value=f"{round(time.monotonic() - session.started_at)} s")
         embed.add_field(
             name="Answer time",
@@ -427,7 +676,12 @@ class Verification(commands.Cog):
                 value="Check that the bot has Manage Roles and its role is above the member role.",
                 inline=False,
             )
-        await self.log_event(embed)
+        embed.set_footer(text="The attached file has every question and answer.")
+        transcript = discord.File(
+            io.BytesIO(transcript_text(session).encode("utf-8")),
+            filename=f"verification-{session.user_id}-{session.attempt_id}.txt",
+        )
+        await self.log_event(embed, file=transcript)
 
     # Joining and leaving
 
@@ -447,11 +701,11 @@ class Verification(commands.Cog):
         if member.guild.id == settings.VERIFY_GUILD_ID:
             self.store.set_left(member.id, int(time.time()))
 
-    # Moderator commands
+    # Moderator commands: prefix only (no slash command); cog_check limits them
+    # to members who manage roles in the verification server.
 
-    @commands.hybrid_group(description="Moderator tools for new-member verification")
+    @commands.group(invoke_without_command=True, description="Moderator tools for new-member verification")
     @commands.guild_only()
-    @app_commands.default_permissions(manage_roles=True)
     async def verify(self, ctx):
         prefix = ctx.clean_prefix
         await ctx.send(
@@ -468,7 +722,6 @@ class Verification(commands.Cog):
         )
 
     @verify.command(name="panel", description="Post the verification Start button")
-    @app_commands.describe(channel="Where to post it (default: this channel)")
     async def panel(self, ctx, channel: discord.TextChannel | None = None):
         target = channel or ctx.channel
         embed = discord.Embed(
@@ -477,9 +730,10 @@ class Verification(commands.Cog):
             description=(
                 "Before you can see the rest of the server, you need to pass a short test.\n\n"
                 "1. Read the rules and the install guide carefully.\n"
-                "2. Press **Start verification** below.\n"
-                "3. Answer a short English test, then questions about the rules and the "
-                "install guide. Each question is timed.\n\n"
+                "2. Press **Start verification** below. The test opens in a private thread "
+                "only you and the moderators can see.\n"
+                "3. Answer a short English test, a few reading questions you answer by typing, "
+                "then questions about the rules and the install guide. Each question is timed.\n\n"
                 "If you don't pass, you can try again after a wait."
             ),
         )
@@ -515,6 +769,8 @@ class Verification(commands.Cog):
                 line += f", English {attempt['english_score']}/{attempt['english_total']}"
             if attempt["rules_total"] is not None:
                 line += f", rules {attempt['rules_score']}/{attempt['rules_total']}"
+            if attempt.get("typed_total") is not None:
+                line += f", typed {attempt['typed_score']}/{attempt['typed_total']}"
             lines.append(line)
         if lines:
             embed.add_field(name="Recent attempts", value="\n".join(lines), inline=False)
@@ -543,7 +799,6 @@ class Verification(commands.Cog):
         name="grant-existing",
         description="Verify everyone already in the server (run once when turning verification on)",
     )
-    @app_commands.describe(confirm="Leave off to see how many members it would change")
     async def grant_existing(self, ctx, confirm: bool = False):
         guild = ctx.guild
         role = guild.get_role(settings.VERIFY_MEMBER_ROLE_ID)
@@ -659,8 +914,16 @@ class Verification(commands.Cog):
     async def block(self, ctx, user: discord.User):
         self.store.block(user.id)
         session = self.sessions.pop(user.id, None)
-        if session is not None and session.view is not None:
-            session.view.stop()
+        if session is not None:
+            session.answered = True
+            if session.timer is not None:
+                session.timer.cancel()
+            if session.view is not None:
+                session.view.stop()
+            if session.attempt_id:
+                self.store.finish_attempt(session.attempt_id, int(time.time()), "blocked", {}, session.results)
+            if session.thread is not None:
+                await self.close_thread(session.thread, 0)
         removed = await self.remove_role(ctx.guild, user.id, f"Verification blocked by {ctx.author}")
         accounts = self.bot.get_cog("Accounts")
         if accounts is not None:
@@ -684,8 +947,10 @@ class Verification(commands.Cog):
             await ctx.send(f"Could not load the question bank: {error}\n{fallback}", ephemeral=True)
             return
         assert self.bank is not None
-        english, rules = len(self.bank["english"]), len(self.bank["rules"])
-        message = f"Loaded {english} English and {rules} rules questions."
+        english, rules, typed = (len(self.bank[s]) for s in ("english", "rules", "typed"))
+        message = f"Loaded {english} English, {rules} rules and {typed} typed questions."
+        if not typed:
+            message += ' The test has no typed part: add a "typed" list to the bank for one.'
         if english < settings.VERIFY_ENGLISH_QUESTIONS:
             message += (
                 f" Each test asks {settings.VERIFY_ENGLISH_QUESTIONS} English questions, "

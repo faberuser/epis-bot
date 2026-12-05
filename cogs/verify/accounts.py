@@ -1,7 +1,11 @@
 """Game accounts for verified members, on every game server in GAME_SERVERS.
 
 Members create, link, list and delete their game accounts with /account, and
-confirm the code SprkLauncher shows with /account verify. Each
+confirm the code SprkLauncher shows with /account verify. Every /account
+command also works as a prefix command (e.account verify <code> is what
+SprkLauncher tells players to type); the prefix ones that take a password, ask
+for confirmation or show accounts answer with a button only the member can
+press, which opens the same private form or reply. Each
 game server allows a few accounts per member (max_accounts in GAME_SERVERS)
 and keeps a deleted account's slot taken for a while. Members who leave the
 Discord server, or are blocked from verification, are suspended on every game
@@ -165,6 +169,35 @@ class ConfirmDelete(discord.ui.View):
         await interaction.response.edit_message(content="Nothing was deleted.", view=None)
 
 
+class OwnerButton(discord.ui.View):
+    """One button that only `owner` may press: how a prefix command opens a form
+    (passwords never go in a channel) or answers privately (ephemeral)."""
+
+    def __init__(self, owner: discord.abc.User, label: str, action, style=discord.ButtonStyle.primary):
+        super().__init__(timeout=180)
+        self.owner = owner
+        self.action = action
+        self.message: discord.Message | None = None
+        button = discord.ui.Button(label=label, style=style)
+        button.callback = self.pressed
+        self.add_item(button)
+
+    async def pressed(self, interaction: discord.Interaction):
+        if interaction.user.id != self.owner.id:
+            await interaction.response.send_message(
+                "This button is for someone else. Run the command yourself.", ephemeral=True
+            )
+            return
+        await self.action(interaction)
+
+    async def on_timeout(self):
+        if self.message is not None:
+            try:
+                await self.message.delete()
+            except discord.HTTPException:
+                pass
+
+
 class Accounts(commands.Cog):
     account = app_commands.Group(
         name="account", description="Your game accounts", guild_only=True
@@ -269,31 +302,32 @@ class Accounts(commands.Cog):
         if picked:
             await interaction.response.send_modal(LinkModal(picked))
 
-    @account.command(name="verify", description="Confirm the code SprkLauncher shows you")
-    @app_commands.describe(code="The code from SprkLauncher, like ABCD-EFGH")
-    async def verify(self, interaction: discord.Interaction, code: app_commands.Range[str, 4, 32]):
-        if not await self.verified(interaction):
-            return
-        await interaction.response.defer(ephemeral=True, thinking=True)
+    async def confirm(self, user: discord.abc.User, code: str) -> tuple[str | None, str]:
+        """Confirms a launcher code for `user`: (a short result, or None when it failed; the full message)."""
         # The code exists on only one game server; ask each until one knows it.
         problem = WRONG_CODE
         for server in self.servers.values():
             try:
-                data = await server.call("verify", DiscordId=interaction.user.id, Code=code)
+                data = await server.call("verify", DiscordId=user.id, Code=code)
             except GMError as error:
                 if WRONG_CODE_HINT not in str(error):
                     problem = f"**{server.name}**: {error}"
                 continue
             username = data["Username"]
             done = "Created" if data.get("Created") else "Linked"
-            log.info("%s (%s) %s %s on %s with a launcher code", interaction.user, interaction.user.id, done.lower(), username, server.name)
-            await interaction.followup.send(
-                f"{done} `{username}` on **{server.name}**, linked to your Discord account. "
-                "SprkLauncher signs you in now.\n\n" + describe(server, data),
-                ephemeral=True,
-            )
+            log.info("%s (%s) %s %s on %s with a launcher code", user, user.id, done.lower(), username, server.name)
+            short = f"{done} `{username}` on **{server.name}**, linked to your Discord account. SprkLauncher signs you in now."
+            return short, short + "\n\n" + describe(server, data)
+        return None, f"Couldn't confirm the code. {problem}"
+
+    @account.command(name="verify", description="Confirm the code SprkLauncher shows you")
+    @app_commands.describe(code="The code from SprkLauncher, like ABCD-EFGH")
+    async def verify(self, interaction: discord.Interaction, code: app_commands.Range[str, 4, 32]):
+        if not await self.verified(interaction):
             return
-        await interaction.followup.send(f"Couldn't confirm the code. {problem}", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        _, message = await self.confirm(interaction.user, code)
+        await interaction.followup.send(message, ephemeral=True)
 
     @account.command(name="list", description="Show your game accounts and free slots")
     async def list_accounts(self, interaction: discord.Interaction):
@@ -331,6 +365,141 @@ class Accounts(commands.Cog):
             for account in data["Accounts"]
             if current.casefold() in account["Username"]
         ][:25]
+
+    # Prefix commands: the same /account commands from a normal message
+    # (SprkLauncher shows `e.account verify <code>`), for where slash commands
+    # don't work.
+
+    async def prefix_member(self, ctx: commands.Context) -> bool:
+        """The verification server and role, as `verified` checks for slash commands."""
+        if ctx.guild is None or ctx.guild.id != settings.VERIFY_GUILD_ID:
+            return False
+        role = ctx.guild.get_role(settings.VERIFY_MEMBER_ROLE_ID)
+        if isinstance(ctx.author, discord.Member) and role is not None and role in ctx.author.roles:
+            return True
+        await ctx.reply("Pass verification first; then you can manage game accounts.", mention_author=False)
+        return False
+
+    async def prefix_server(self, ctx: commands.Context, name: str) -> Server | None:
+        """The named server; the only one when there is one and no name is given."""
+        if not name and len(self.servers) == 1:
+            return next(iter(self.servers.values()))
+        server = self.servers.get(name.strip().casefold())
+        if server is None:
+            await ctx.reply(
+                f"{'Unknown server. ' if name else ''}Choose one of: {self.names()}.", mention_author=False
+            )
+        return server
+
+    async def offer(self, ctx: commands.Context, text: str, label: str, action, style=discord.ButtonStyle.primary):
+        view = OwnerButton(ctx.author, label, action, style)
+        view.message = await ctx.reply(text, view=view, mention_author=False)
+
+    @commands.group(name="account", invoke_without_command=True, help="Your game accounts: account <verify|create|link|list|delete>")
+    @commands.guild_only()
+    async def account_prefix(self, ctx: commands.Context):
+        p = ctx.clean_prefix
+        await ctx.reply(
+            "Your game accounts:\n"
+            f"`{p}account verify <code>`: confirm the code SprkLauncher shows\n"
+            f"`{p}account create [server]`: create a game account\n"
+            f"`{p}account link [server]`: link a game account you already have\n"
+            f"`{p}account list`: show your game accounts and free slots\n"
+            f"`{p}account delete <username> [server]`: delete one of your game accounts\n"
+            f"Servers: {self.names()}. The same commands work as `/account`.",
+            mention_author=False,
+        )
+
+    @account_prefix.command(name="verify", help="Confirm the code SprkLauncher shows: account verify <code>")
+    @commands.guild_only()
+    async def verify_prefix(self, ctx: commands.Context, code: str = ""):
+        if ctx.guild.id != settings.VERIFY_GUILD_ID:
+            return
+        # Whoever confirms a code first gets the link: never leave one readable.
+        try:
+            await ctx.message.delete()
+        except discord.HTTPException:
+            pass
+        role = ctx.guild.get_role(settings.VERIFY_MEMBER_ROLE_ID)
+        if not isinstance(ctx.author, discord.Member) or role is None or role not in ctx.author.roles:
+            await ctx.send(f"{ctx.author.mention} Pass verification first; then you can manage game accounts.", delete_after=30)
+            return
+        if not 4 <= len(code.strip()) <= 32:
+            await ctx.send(
+                f"{ctx.author.mention} Type `{ctx.clean_prefix}account verify <code>` with the code SprkLauncher shows, "
+                "like `ABCD-EFGH`.",
+                delete_after=30,
+            )
+            return
+        async with ctx.typing():
+            short, message = await self.confirm(ctx.author, code.strip())
+        # The account list goes privately; the channel only sees the outcome.
+        try:
+            await ctx.author.send(message)
+            sent = True
+        except discord.HTTPException:
+            sent = False
+        reply = short or message
+        if short and sent:
+            reply += " Details are in your DMs."
+        await ctx.send(f"{ctx.author.mention} {reply}", delete_after=60)
+
+    @account_prefix.command(name="create", help="Create a game account linked to your Discord account: account create [server]")
+    @commands.guild_only()
+    async def create_prefix(self, ctx: commands.Context, *, server: str = ""):
+        if not await self.prefix_member(ctx):
+            return
+        picked = await self.prefix_server(ctx, server)
+        if picked:
+            async def open_form(interaction: discord.Interaction):
+                await interaction.response.send_modal(CreateModal(picked))
+            await self.offer(ctx, f"Create a game account on **{picked.name}**. The form is private.",
+                             "Create account", open_form)
+
+    @account_prefix.command(name="link", help="Link a game account you already have: account link [server]")
+    @commands.guild_only()
+    async def link_prefix(self, ctx: commands.Context, *, server: str = ""):
+        if not await self.prefix_member(ctx):
+            return
+        picked = await self.prefix_server(ctx, server)
+        if picked:
+            async def open_form(interaction: discord.Interaction):
+                await interaction.response.send_modal(LinkModal(picked))
+            await self.offer(ctx, f"Link a game account on **{picked.name}**. The form is private.",
+                             "Link account", open_form)
+
+    @account_prefix.command(name="list", help="Show your game accounts and free slots: account list")
+    @commands.guild_only()
+    async def list_prefix(self, ctx: commands.Context):
+        if ctx.guild.id != settings.VERIFY_GUILD_ID:
+            return
+        async def show(interaction: discord.Interaction):
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            await interaction.followup.send(await self.overview(interaction.user.id), ephemeral=True)
+        await self.offer(ctx, "Your game accounts are shown only to you.", "Show my accounts", show,
+                         discord.ButtonStyle.secondary)
+
+    @account_prefix.command(name="delete", help="Permanently delete one of your game accounts: account delete <username> [server]")
+    @commands.guild_only()
+    async def delete_prefix(self, ctx: commands.Context, username: str = "", *, server: str = ""):
+        if not await self.prefix_member(ctx):
+            return
+        if not username.strip():
+            await ctx.reply(f"Type `{ctx.clean_prefix}account delete <username> [server]`.", mention_author=False)
+            return
+        picked = await self.prefix_server(ctx, server)
+        if not picked:
+            return
+        username = username.strip().lower()
+        async def confirm(interaction: discord.Interaction):
+            await interaction.response.send_message(
+                f"Delete `{username}` on **{picked.name}**? Its game save is deleted permanently, "
+                "and its slot stays taken for a few days.",
+                view=ConfirmDelete(picked, username),
+                ephemeral=True,
+            )
+        await self.offer(ctx, f"Delete `{username}` on **{picked.name}**? You confirm it privately.",
+                         "Delete…", confirm, discord.ButtonStyle.danger)
 
     # Moderator commands
 
