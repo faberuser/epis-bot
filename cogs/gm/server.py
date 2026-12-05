@@ -195,8 +195,8 @@ class GM(commands.Cog):
         if result.get("Guild"):
             target = guild_label(result["Guild"])
         else:
-            target = f"account {accounts[0]['AccountId']}" if accounts else account
-            if not account.isdigit():
+            target = f"account {accounts[0]['AccountId']}" if accounts else str(account)
+            if account and not account.isdigit():
                 target += f" ({account})"
         embed = discord.Embed(
             title=f"Added {amount} {kind} to {target}",
