@@ -118,6 +118,8 @@ Each game server allows `max_accounts` accounts per member (default `GAME_MAX_AC
 
 Suspensions and missing links only refuse logins once a game server runs with `SPRK_DISCORD_CHECKS=1`. Only new players need a link: accounts that already existed when the server first ran this feature never do (they can still link, and are then suspended like anyone else if they leave). `/account-admin status` shows both counts.
 
+Every minute the bot also sends each game ban (`gm.py ban` on a game server) to every other game server in `GAME_SERVERS`: each follows the chain from the same devices and Discord members (accounts on those devices, accounts linked to those members, their devices and members, and so on) and sends back anything new it finds, until no server finds more, so a cheater is banned everywhere at once. Unbanning on any game server lifts the ban on all of them. A game ban of an account linked to a member also bans that member from the Discord server within a minute, with a reason starting `sprk game ban`; when the game ban is lifted or runs out, and no other game server still bans them, the bot lifts that Discord ban. It never lifts a ban a moderator made by hand. This needs the bot's **Ban Members** permission, with its role above the member's.
+
 Moderators (Manage Roles) have `/account-admin`: `list <user>`, `whois <server> <username>`, `exempt <server> <username> <reason>` for moderator and test accounts that should skip the Discord checks, `unexempt`, and `status`.
 
 `/account` and `/account-admin` are the bot's only slash commands besides the general ones: after deploying, the bot owner runs `e.sync` (or `e.sync global`) once so Discord shows them. The `gm` and `verify` commands are prefix commands only (`e.gm …`, `e.verify …`).

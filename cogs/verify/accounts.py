@@ -10,7 +10,13 @@ game server allows a few accounts per member (max_accounts in GAME_SERVERS)
 and keeps a deleted account's slot taken for a while. Members who leave the
 Discord server, are blocked from verification or have their pass revoked are
 suspended on every game server, and unsuspended when they return or pass again;
-a periodic sync catches anything missed while the bot was offline. Whether a suspension or a missing link
+a periodic sync catches anything missed while the bot was offline. A game ban
+(gm.py ban) is also sent to every other game server, which follows the same
+chain of devices and Discord members there, and sends back anything new it
+finds, until no server finds more; it bans those members from this
+Discord server, and lifting it on any game server lifts it everywhere (never a
+Discord ban a moderator made by hand).
+Whether a suspension or a missing link
 actually refuses logins is each game server's SPRK_DISCORD_CHECKS switch;
 accounts that existed before linking never need a link.
 """
@@ -29,6 +35,10 @@ from ..utils.gm_api import GMClient, GMError
 log = logging.getLogger(__name__)
 
 PATH = "/cheat/discord"
+BAN_PATH = "/cheat/ban"
+# Starts the reason of every Discord ban the bot makes for a game ban, so it
+# only ever lifts its own.
+GAME_BAN = "sprk game ban"
 LEFT = "Left the Discord server"
 BLOCKED = "Blocked from verification"
 REVOKED = "Verification revoked"
@@ -216,9 +226,11 @@ class Accounts(commands.Cog):
 
     async def cog_load(self):
         self.sync.start()
+        self.guild_bans.start()
 
     async def cog_unload(self):
         self.sync.cancel()
+        self.guild_bans.cancel()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.guild is not None and interaction.guild.id == settings.VERIFY_GUILD_ID
@@ -640,6 +652,83 @@ class Accounts(commands.Cog):
 
     @sync.before_loop
     async def before_sync(self):
+        await self.bot.wait_until_ready()
+
+    # Game bans
+
+    async def game_banned_elsewhere(self, user_id: int, source: Server) -> bool:
+        """Whether another game server still bans the member; raises GMError if one can't say."""
+        for server in self.servers.values():
+            if server is not source and (await server.call("list", DiscordId=user_id)).get("GameBan"):
+                return True
+        return False
+
+    async def lift_guild_ban(self, guild: discord.Guild, user_id: int):
+        """Lift the member's Discord ban if the bot made it for a game ban."""
+        try:
+            ban = await guild.fetch_ban(discord.Object(id=user_id))
+        except discord.NotFound:
+            return
+        if (ban.reason or "").startswith(GAME_BAN):
+            await guild.unban(discord.Object(id=user_id), reason=f"{GAME_BAN} lifted")
+
+    async def share_bans(self):
+        """Send each game server's new and lifted ban cases to every other one."""
+        for source in self.servers.values():
+            try:
+                pending = (await source.api.post(BAN_PATH, {"Action": "shared-cases"})).get("Pending") or []
+            except GMError as error:
+                log.warning("Could not fetch shared bans from %s: %s", source.name, error)
+                continue
+            for case in pending:
+                lifted = bool(case["Lifted"])
+                fields = {"Action": "mirror-lift", "ShareId": case["ShareId"]} if lifted else {
+                    "Action": "mirror", "ShareId": case["ShareId"], "Reason": f"{case['Reason']} (on {source.name})",
+                    "Until": case.get("Until") or 0, "Devices": "\n".join(case["Devices"]),
+                    "DiscordIds": ",".join(case["DiscordMembers"]),
+                }
+                try:
+                    for target in self.servers.values():
+                        if target is not source:
+                            await target.api.post(BAN_PATH, fields)
+                    # Only once every server has it; otherwise all are tried again (each once per ShareId).
+                    await source.api.post(BAN_PATH, {"Action": "shared-synced", "ShareId": case["ShareId"], "Version": case["Version"]})
+                    log.info("%s ban %s from %s on every game server", "Lifted" if lifted else "Shared", case["ShareId"], source.name)
+                except GMError as error:
+                    log.warning("Could not share ban %s from %s: %s", case["ShareId"], source.name, error)
+
+    @tasks.loop(minutes=1)
+    async def guild_bans(self):
+        """Share game bans between game servers, then apply the Discord bans and unbans they ask for."""
+        await self.share_bans()
+        guild = self.bot.get_guild(settings.VERIFY_GUILD_ID)
+        if guild is None:
+            return
+        for server in self.servers.values():
+            try:
+                pending = (await server.api.post(BAN_PATH, {"Action": "guild-bans"})).get("Pending") or []
+            except GMError as error:
+                log.warning("Could not fetch game bans from %s: %s", server.name, error)
+                continue
+            for item in pending:
+                user_id, ban = int(item["DiscordId"]), bool(item["Ban"])
+                try:
+                    if ban:
+                        reason = f"{GAME_BAN} on {server.name}: {item.get('Reason') or 'no reason'}"[:512]
+                        await guild.ban(discord.Object(id=user_id), reason=reason, delete_message_seconds=0)
+                    elif not await self.game_banned_elsewhere(user_id, server):
+                        await self.lift_guild_ban(guild, user_id)
+                    await server.api.post(BAN_PATH, {"Action": "guild-synced", "DiscordId": user_id, "Ban": int(ban)})
+                    log.info("%s %s in Discord for a game ban on %s", "Banned" if ban else "Unbanned", user_id, server.name)
+                except discord.Forbidden:
+                    log.warning("Can't apply game bans in Discord: the bot needs the Ban Members permission.")
+                    return
+                except (discord.HTTPException, GMError) as error:
+                    # Stays pending; tried again next time.
+                    log.warning("Could not %s %s for %s: %s", "ban" if ban else "unban", user_id, server.name, error)
+
+    @guild_bans.before_loop
+    async def before_guild_bans(self):
         await self.bot.wait_until_ready()
 
 
