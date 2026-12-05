@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS verify_attempts (
 );
 CREATE INDEX IF NOT EXISTS verify_attempts_user ON verify_attempts (user_id, started_at);
 """
+# Columns added after the first release, created on older databases at startup.
+ADDED_COLUMNS = {"verify_attempts": ("typed_score INTEGER", "typed_total INTEGER")}
 
 
 class VerifyStore:
@@ -41,6 +43,11 @@ class VerifyStore:
         self.db.row_factory = sqlite3.Row
         with self.db:
             self.db.executescript(SCHEMA)
+            for table, columns in ADDED_COLUMNS.items():
+                have = {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
+                for column in columns:
+                    if column.split()[0] not in have:
+                        self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
     def close(self):
         self.db.close()
@@ -66,14 +73,17 @@ class VerifyStore:
             )
         return cursor.lastrowid or 0
 
-    def finish_attempt(self, attempt_id, now, result, english, rules, detail):
-        """english and rules are (score, total); rules is None when the test stopped before it."""
-        rules_score, rules_total = rules if rules else (None, None)
+    def finish_attempt(self, attempt_id, now, result, scores: dict, detail):
+        """scores maps each part reached ("english", "rules", "typed") to (score, total)."""
+        values = []
+        for section in ("english", "rules", "typed"):
+            values += scores.get(section, (None, None))
         with self.db:
             self.db.execute(
                 "UPDATE verify_attempts SET finished_at = ?, result = ?, english_score = ?,"
-                " english_total = ?, rules_score = ?, rules_total = ?, detail = ? WHERE id = ?",
-                (now, result, *english, rules_score, rules_total, json.dumps(detail), attempt_id),
+                " english_total = ?, rules_score = ?, rules_total = ?, typed_score = ?,"
+                " typed_total = ?, detail = ? WHERE id = ?",
+                (now, result, *values, json.dumps(detail), attempt_id),
             )
 
     def interrupt_unfinished(self) -> int:

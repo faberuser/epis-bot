@@ -62,6 +62,9 @@ All settings come from environment variables. For local development, `settings.p
 | `VERIFY_ENGLISH_QUESTIONS` | English questions per test, drawn at random from the bank; defaults to `10`.                                                                                         |
 | `VERIFY_RULES_QUESTIONS` | Rules questions per test, drawn at random; defaults to `10`, and `0` asks all of them.                                                                                                          |
 | `VERIFY_QUESTION_SECONDS` | Time for each question, at least `10`; defaults to `30`.                                                                                                              |
+| `VERIFY_TYPED_PASS`      | Pass mark for the typed-answer part, in percent; defaults to `60`. |
+| `VERIFY_TYPED_QUESTIONS` | Typed-answer questions per test, drawn at random; defaults to `10`, and `0` asks all of them. The part is skipped when the bank has no `typed` list. |
+| `VERIFY_TYPED_SECONDS`   | Time for each typed-answer question, at least `15`; defaults to `60`. |
 | `VERIFY_MIN_ACCOUNT_AGE_DAYS` | Minimum Discord account age before testing; defaults to `30`.                                                                                                     |
 | `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
 | `GAME_SERVERS`           | JSON list of game servers for `/account`, e.g. `[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]`: each server's private GM listener and `SPRK_GM_KEY`, plus an optional `"max_accounts"`: accounts per member on that server. Blank uses `GM_SERVER` and `GM_KEY` as one server. Needs verification. |
@@ -82,6 +85,8 @@ Members press **Start verification** in the verification channel and answer in p
 ### The question bank
 
 The questions and answers are private: they are not in this repository or the Docker image (which copies only the files `.dockerignore` lists), so testers can't look them up. Write the bank following [verify-questions.example.json](verify-questions.example.json): an `english` list and a `rules` list, each question with a unique `id`, the `question`, 2 to 5 `choices`, and the `answer`, written as one of the choices (capitals don't matter). An optional `source` is shown under the question as a credit line, e.g. `Text: Simple English Wikipedia, CC BY-SA 4.0` for adapted Wikipedia passages. Keep your copy at `data/verify/questions.json`, which Git ignores.
+
+An optional `typed` list adds a third part where members type each answer instead of choosing one. A typed question has `answer` (one text) or `answers` (every accepted text, up to 20) and no `choices`. Capitals, spaces and punctuation are ignored when comparing, so `SprkLauncher.exe` also accepts `sprk launcher exe`; list other spellings and synonyms in `answers`. The moderator log shows what each member typed.
 
 With the Docker deployment, put it on the host at `/root/epis-bot/data/verify/questions.json` (the bot's data folder, see [Docker data folder](#docker-data-folder)), readable by the bot's user:
 

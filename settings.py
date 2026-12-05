@@ -196,10 +196,14 @@ VERIFY_QUESTIONS_PATH = _project_path(
 )
 VERIFY_ENGLISH_PASS = _integer("VERIFY_ENGLISH_PASS", 60, maximum=100)
 VERIFY_RULES_PASS = _integer("VERIFY_RULES_PASS", 60, maximum=100)
+VERIFY_TYPED_PASS = _integer("VERIFY_TYPED_PASS", 60, maximum=100)
 VERIFY_ENGLISH_QUESTIONS = _integer("VERIFY_ENGLISH_QUESTIONS", 10, minimum=1)
 # 0 asks every rules question in the bank; 10 by default keeps a test short.
 VERIFY_RULES_QUESTIONS = _integer("VERIFY_RULES_QUESTIONS", 10)
 VERIFY_QUESTION_SECONDS = _integer("VERIFY_QUESTION_SECONDS", 30, minimum=10)
+# Typed answers take longer than pressing a button.
+VERIFY_TYPED_QUESTIONS = _integer("VERIFY_TYPED_QUESTIONS", 10)
+VERIFY_TYPED_SECONDS = _integer("VERIFY_TYPED_SECONDS", 60, minimum=15)
 VERIFY_MIN_ACCOUNT_AGE_DAYS = _integer("VERIFY_MIN_ACCOUNT_AGE_DAYS", 30)
 VERIFY_COOLDOWN_HOURS = _cooldown_hours()
 # Game servers whose accounts members create and link through the bot.

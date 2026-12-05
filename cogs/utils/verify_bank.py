@@ -7,13 +7,23 @@ by Git), upload it to the bot's data volume at VERIFY_QUESTIONS_PATH, and run
 
 import json
 import random
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-SECTIONS = ("english", "rules")
+SECTIONS = ("english", "rules", "typed")
+# Sections a bank may leave out; the test then skips that part.
+OPTIONAL = {"typed"}
 LETTERS = "ABCDE"
 MAX_QUESTION_LENGTH = 2000
 MAX_CHOICE_LENGTH = 200
+MAX_TYPED_LENGTH = 100
+MAX_ACCEPTED = 20
+
+
+def normalize(text: str) -> str:
+    """How typed answers are compared: capitals, spaces and punctuation don't count."""
+    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
 
 
 class BankError(Exception):
@@ -25,9 +35,14 @@ class Question:
     id: str
     section: str
     text: str
-    choices: tuple[str, ...]
-    answer: str
+    choices: tuple[str, ...]  # empty for a typed question
+    answer: str  # the right choice, or a typed question's main accepted answer
     source: str = ""  # credit shown under the question, e.g. for CC BY-SA text
+    accepted: frozenset[str] = frozenset()  # a typed question's answers, normalized
+
+    @property
+    def typed(self) -> bool:
+        return not self.choices
 
 
 @dataclass(frozen=True)
@@ -37,8 +52,11 @@ class Drawn:
     question: Question
     choices: tuple[str, ...]
 
-    def is_correct(self, index: int) -> bool:
-        return self.choices[index] == self.question.answer
+    def is_correct(self, response: int | str) -> bool:
+        """A choice's index, or a typed answer."""
+        if isinstance(response, str):
+            return normalize(response) in self.question.accepted
+        return self.choices[response] == self.question.answer
 
 
 def _question(section, position, raw, seen) -> Question:
@@ -56,6 +74,11 @@ def _question(section, position, raw, seen) -> Question:
     text = raw.get("question")
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_QUESTION_LENGTH:
         raise BankError(f"{where}: question must be text of 1 to {MAX_QUESTION_LENGTH} characters")
+    source = raw.get("source", "")
+    if not isinstance(source, str) or len(source) > 200:
+        raise BankError(f"{where}: source must be text of at most 200 characters")
+    if section == "typed":
+        return _typed(raw, where, qid, text, source)
     choices = raw.get("choices")
     if (
         not isinstance(choices, list)
@@ -80,10 +103,27 @@ def _question(section, position, raw, seen) -> Question:
     answer = next((choice for choice in choices if choice.casefold() == wanted), None)
     if answer is None:
         raise BankError(f"{where}: answer must match one of its choices (capitals don't matter)")
-    source = raw.get("source", "")
-    if not isinstance(source, str) or len(source) > 200:
-        raise BankError(f"{where}: source must be text of at most 200 characters")
     return Question(qid, section, text.strip(), choices, answer, source.strip())
+
+
+def _typed(raw, where, qid, text, source) -> Question:
+    """A typed question: "answer" (one text) or "answers" (every accepted text)."""
+    answers = raw.get("answers", [raw["answer"]] if "answer" in raw else None)
+    if (
+        not isinstance(answers, list)
+        or not 1 <= len(answers) <= MAX_ACCEPTED
+        or any(not isinstance(a, str) or len(a) > MAX_TYPED_LENGTH for a in answers)
+    ):
+        raise BankError(
+            f"{where}: a typed question needs \"answer\" or \"answers\" (1 to {MAX_ACCEPTED} texts "
+            f"of at most {MAX_TYPED_LENGTH} characters)"
+        )
+    accepted = frozenset(normalize(a) for a in answers)
+    if "" in accepted:
+        raise BankError(f"{where}: every answer needs a letter or digit (punctuation and spaces don't count)")
+    if "choices" in raw:
+        raise BankError(f"{where}: typed questions have no choices")
+    return Question(qid, "typed", text.strip(), (), answers[0].strip(), source.strip(), accepted)
 
 
 def load_bank(path) -> dict[str, tuple[Question, ...]]:
@@ -100,6 +140,9 @@ def load_bank(path) -> dict[str, tuple[Question, ...]]:
     bank = {}
     for section in SECTIONS:
         items = raw.get(section)
+        if section in OPTIONAL and not items:
+            bank[section] = ()
+            continue
         if not isinstance(items, list) or not items:
             raise BankError(f"{section!r} must be a nonempty list of questions")
         bank[section] = tuple(
@@ -110,6 +153,8 @@ def load_bank(path) -> dict[str, tuple[Question, ...]]:
 
 def draw(questions, count: int, rng: random.Random) -> list[Drawn]:
     """Pick `count` questions in random order; 0, or more than there are, takes all."""
+    if not questions:
+        return []
     if not 0 < count < len(questions):
         count = len(questions)
     return [
