@@ -1,7 +1,8 @@
 """Game accounts for verified members, on every game server in GAME_SERVERS.
 
 Members create, link, list and delete their game accounts with /account, and
-confirm the code SprkLauncher shows with /account verify. Each
+confirm the code SprkLauncher shows with /account verify or the prefix command
+account verify (e.account verify <code>, which SprkLauncher tells them to type). Each
 game server allows a few accounts per member (max_accounts in GAME_SERVERS)
 and keeps a deleted account's slot taken for a while. Members who leave the
 Discord server, or are blocked from verification, are suspended on every game
@@ -269,31 +270,78 @@ class Accounts(commands.Cog):
         if picked:
             await interaction.response.send_modal(LinkModal(picked))
 
-    @account.command(name="verify", description="Confirm the code SprkLauncher shows you")
-    @app_commands.describe(code="The code from SprkLauncher, like ABCD-EFGH")
-    async def verify(self, interaction: discord.Interaction, code: app_commands.Range[str, 4, 32]):
-        if not await self.verified(interaction):
-            return
-        await interaction.response.defer(ephemeral=True, thinking=True)
+    async def confirm(self, user: discord.abc.User, code: str) -> tuple[str | None, str]:
+        """Confirms a launcher code for `user`: (a short result, or None when it failed; the full message)."""
         # The code exists on only one game server; ask each until one knows it.
         problem = WRONG_CODE
         for server in self.servers.values():
             try:
-                data = await server.call("verify", DiscordId=interaction.user.id, Code=code)
+                data = await server.call("verify", DiscordId=user.id, Code=code)
             except GMError as error:
                 if WRONG_CODE_HINT not in str(error):
                     problem = f"**{server.name}**: {error}"
                 continue
             username = data["Username"]
             done = "Created" if data.get("Created") else "Linked"
-            log.info("%s (%s) %s %s on %s with a launcher code", interaction.user, interaction.user.id, done.lower(), username, server.name)
-            await interaction.followup.send(
-                f"{done} `{username}` on **{server.name}**, linked to your Discord account. "
-                "SprkLauncher signs you in now.\n\n" + describe(server, data),
-                ephemeral=True,
+            log.info("%s (%s) %s %s on %s with a launcher code", user, user.id, done.lower(), username, server.name)
+            short = f"{done} `{username}` on **{server.name}**, linked to your Discord account. SprkLauncher signs you in now."
+            return short, short + "\n\n" + describe(server, data)
+        return None, f"Couldn't confirm the code. {problem}"
+
+    @account.command(name="verify", description="Confirm the code SprkLauncher shows you")
+    @app_commands.describe(code="The code from SprkLauncher, like ABCD-EFGH")
+    async def verify(self, interaction: discord.Interaction, code: app_commands.Range[str, 4, 32]):
+        if not await self.verified(interaction):
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        _, message = await self.confirm(interaction.user, code)
+        await interaction.followup.send(message, ephemeral=True)
+
+    # Prefix commands: SprkLauncher shows `e.account verify <code>`, since a normal
+    # message reaches the bot where slash commands don't always work.
+
+    @commands.group(name="account", invoke_without_command=True, help="Game accounts: account verify <code>")
+    @commands.guild_only()
+    async def account_prefix(self, ctx: commands.Context):
+        await ctx.reply(
+            f"Type `{ctx.clean_prefix}account verify <code>` with the code SprkLauncher shows. "
+            "Use `/account` for your other game account tools.",
+            mention_author=False,
+        )
+
+    @account_prefix.command(name="verify", help="Confirm the code SprkLauncher shows: account verify <code>")
+    @commands.guild_only()
+    async def verify_prefix(self, ctx: commands.Context, code: str = ""):
+        if ctx.guild.id != settings.VERIFY_GUILD_ID:
+            return
+        # Whoever confirms a code first gets the link: never leave one readable.
+        try:
+            await ctx.message.delete()
+        except discord.HTTPException:
+            pass
+        role = ctx.guild.get_role(settings.VERIFY_MEMBER_ROLE_ID)
+        if not isinstance(ctx.author, discord.Member) or role is None or role not in ctx.author.roles:
+            await ctx.send(f"{ctx.author.mention} Pass verification first; then you can manage game accounts.", delete_after=30)
+            return
+        if not 4 <= len(code.strip()) <= 32:
+            await ctx.send(
+                f"{ctx.author.mention} Type `{ctx.clean_prefix}account verify <code>` with the code SprkLauncher shows, "
+                "like `ABCD-EFGH`.",
+                delete_after=30,
             )
             return
-        await interaction.followup.send(f"Couldn't confirm the code. {problem}", ephemeral=True)
+        async with ctx.typing():
+            short, message = await self.confirm(ctx.author, code.strip())
+        # The account list goes privately; the channel only sees the outcome.
+        try:
+            await ctx.author.send(message)
+            sent = True
+        except discord.HTTPException:
+            sent = False
+        reply = short or message
+        if short and sent:
+            reply += " Details are in your DMs."
+        await ctx.send(f"{ctx.author.mention} {reply}", delete_after=60)
 
     @account.command(name="list", description="Show your game accounts and free slots")
     async def list_accounts(self, interaction: discord.Interaction):
