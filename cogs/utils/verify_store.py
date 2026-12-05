@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS verify_attempts (
     detail TEXT
 );
 CREATE INDEX IF NOT EXISTS verify_attempts_user ON verify_attempts (user_id, started_at);
+CREATE TABLE IF NOT EXISTS verify_threads (
+    thread_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    delete_at INTEGER
+);
 """
 # Columns added after the first release, created on older databases at startup.
 ADDED_COLUMNS = {"verify_attempts": ("typed_score INTEGER", "typed_total INTEGER")}
@@ -93,6 +98,31 @@ class VerifyStore:
                 "UPDATE verify_attempts SET result = 'interrupted' WHERE result = 'in_progress'"
             )
         return cursor.rowcount
+
+    # Test threads, kept until deleted so a restart can't leave one behind.
+
+    def add_thread(self, thread_id, user_id):
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO verify_threads (thread_id, user_id) VALUES (?, ?)", (thread_id, user_id)
+            )
+
+    def schedule_thread(self, thread_id, delete_at):
+        with self.db:
+            self.db.execute("UPDATE verify_threads SET delete_at = ? WHERE thread_id = ?", (delete_at, thread_id))
+
+    def expire_open_threads(self, now):
+        """Threads of tests still running when the bot stopped: delete them now."""
+        with self.db:
+            self.db.execute("UPDATE verify_threads SET delete_at = ? WHERE delete_at IS NULL", (now,))
+
+    def due_threads(self, now) -> list[int]:
+        rows = self.db.execute("SELECT thread_id FROM verify_threads WHERE delete_at <= ?", (now,))
+        return [row["thread_id"] for row in rows]
+
+    def forget_thread(self, thread_id):
+        with self.db:
+            self.db.execute("DELETE FROM verify_threads WHERE thread_id = ?", (thread_id,))
 
     def record_pass(self, user_id, now, by=None):
         with self.db:

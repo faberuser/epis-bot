@@ -205,6 +205,8 @@ VERIFY_QUESTION_SECONDS = _integer("VERIFY_QUESTION_SECONDS", 30, minimum=10)
 VERIFY_TYPED_QUESTIONS = _integer("VERIFY_TYPED_QUESTIONS", 10)
 VERIFY_TYPED_SECONDS = _integer("VERIFY_TYPED_SECONDS", 60, minimum=15)
 # Questions shown as pictures, which take longer to paste into a chatbot.
+# Minutes a finished test's private thread stays, so the member can read the result.
+VERIFY_THREAD_KEEP_MINUTES = _integer("VERIFY_THREAD_KEEP_MINUTES", 10, minimum=1)
 VERIFY_QUESTION_IMAGES = os.getenv("VERIFY_QUESTION_IMAGES", "1").strip().lower() not in ("0", "false", "off", "no")
 VERIFY_MIN_ACCOUNT_AGE_DAYS = _integer("VERIFY_MIN_ACCOUNT_AGE_DAYS", 30)
 VERIFY_COOLDOWN_HOURS = _cooldown_hours()

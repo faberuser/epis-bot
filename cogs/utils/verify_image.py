@@ -46,7 +46,7 @@ def font(weight: str, size: int = SIZE) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default(size)
 
 
-def _plain(text: str) -> str:
+def plain(text: str) -> str:
     """Discord markdown the picture shows without its marks."""
     text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
     text = re.sub(r"(?<!\w)[*_](.+?)[*_](?!\w)", r"\1", text)
@@ -72,15 +72,15 @@ def _blocks(question: str, choices: tuple[str, ...], letters: str):
         if not line:
             yield "gap", ""
         elif line.startswith(">"):
-            yield "quote", _plain(line.lstrip("> ").strip())
+            yield "quote", plain(line.lstrip("> ").strip())
         elif line.startswith("**") and line.endswith("**"):
-            yield "bold", _plain(line)
+            yield "bold", plain(line)
         else:
-            yield "text", _plain(line)
+            yield "text", plain(line)
     if choices:
         yield "gap", ""
         for letter, choice in zip(letters, choices):
-            yield "choice", f"{letter}.  {_plain(choice)}"
+            yield "choice", f"{letter}.  {plain(choice)}"
 
 
 def render(question: str, choices: tuple[str, ...] = (), letters: str = "ABCDE", rng=None) -> bytes:

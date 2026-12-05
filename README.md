@@ -55,7 +55,7 @@ All settings come from environment variables. For local development, `settings.p
 | `GM_CHANNEL_IDS`         | Comma-separated channel IDs where `gm` commands run, e.g. `123456789012345678,234567890123456789`. Blank disables GM commands.                                         |
 | `VERIFY_GUILD_ID`        | Server where new members must pass verification. Blank disables it.                                                                                                    |
 | `VERIFY_MEMBER_ROLE_ID`  | Role given on passing; every channel except the verification channel should need it. Blank disables verification.                                                    |
-| `VERIFY_LOG_CHANNEL_ID`  | Optional channel for pass/fail reports with scores and answer times. Blank disables reports.                                                                           |
+| `VERIFY_LOG_CHANNEL_ID`  | Optional channel for pass/fail reports with scores, answer times and every question with the member's answer. Blank disables reports.                                                                           |
 | `VERIFY_QUESTIONS_PATH`  | Private question bank, defaults to `data/verify/questions.json`. Never commit it; see [New-member verification](#new-member-verification).                            |
 | `VERIFY_ENGLISH_PASS`    | Pass mark for the English part, in percent; defaults to `60`.                                                                                                          |
 | `VERIFY_RULES_PASS`      | Pass mark for the rules and install part, in percent; defaults to `60`.                                                                                                |
@@ -66,6 +66,7 @@ All settings come from environment variables. For local development, `settings.p
 | `VERIFY_TYPED_QUESTIONS` | Typed-answer questions per test, drawn at random; defaults to `10`, and `0` asks all of them. The part is skipped when the bank has no `typed` list. |
 | `VERIFY_TYPED_SECONDS`   | Time for each typed-answer question, at least `15`; defaults to `60`. |
 | `VERIFY_QUESTION_IMAGES` | `1` (default) shows each question as a picture with light noise, so it can't be copied as text into a chatbot; `0` shows plain text. |
+| `VERIFY_THREAD_KEEP_MINUTES` | Minutes a finished test's private thread stays, so the member can read the result; defaults to `10`. |
 | `VERIFY_MIN_ACCOUNT_AGE_DAYS` | Minimum Discord account age before testing; defaults to `30`.                                                                                                     |
 | `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
 | `GAME_SERVERS`           | JSON list of game servers for `/account`, e.g. `[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]`: each server's private GM listener and `SPRK_GM_KEY`, plus an optional `"max_accounts"`: accounts per member on that server. Blank uses `GM_SERVER` and `GM_KEY` as one server. Needs verification. |
@@ -73,12 +74,12 @@ All settings come from environment variables. For local development, `settings.p
 
 ## New-member verification
 
-Members press **Start verification** in the verification channel and answer in private messages only they can see: English questions first, then questions about the server rules and install guide. Each question is timed, and the answer order is shuffled. Passing both parts gives the member role. Failing shows only the scores, never which answers were wrong, and starts a cooldown that grows with each failure. Passes, cooldowns and blocks are kept per Discord account, so leaving and rejoining changes nothing; a member who passed gets the role back on rejoining.
+Members press **Start verification** in the verification channel, and the bot opens a private thread only they and moderators can see: English questions first, then reading questions answered by typing a normal message in the thread, then questions about the server rules and install guide. Each question is timed, and the answer order is shuffled. Passing every part gives the member role. The thread is locked when the test ends and deleted `VERIFY_THREAD_KEEP_MINUTES` later; the log channel gets the scores, every question with the member's answer, and the whole test as a text file. Failing shows only the scores, never which answers were wrong, and starts a cooldown that grows with each failure. Passes, cooldowns and blocks are kept per Discord account, so leaving and rejoining changes nothing; a member who passed gets the role back on rejoining.
 
 ### Setup
 
 1. In the [Developer Portal](https://discord.com/developers/applications), enable **Server Members Intent** for the bot. The bot asks for it once verification is configured and won't connect without it.
-2. Give the bot **Manage Roles** and move its role above the member role.
+2. Give the bot **Manage Roles** and move its role above the member role. In the verification channel, give the bot **Create Private Threads**, **Send Messages in Threads** and **Manage Threads**, and give members **Send Messages in Threads** (they don't need Send Messages or Create Threads there). **Message Content Intent** must be on in the Developer Portal, so the bot can read typed answers.
 3. Make every channel except the verification channel (and, if members should read them first, the rules and install channels) require the member role. Setting the server's verification level to **Highest** (verified phone number) also makes alternative accounts costlier.
 4. Set `VERIFY_GUILD_ID`, `VERIFY_MEMBER_ROLE_ID` and optionally `VERIFY_LOG_CHANNEL_ID`, then restart.
 5. Upload the question bank (below), then run `verify panel` in the verification channel.
