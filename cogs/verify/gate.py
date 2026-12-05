@@ -9,6 +9,8 @@ VERIFY_QUESTIONS_PATH, which is uploaded to the host and never committed.
 Members never see which questions they got wrong, only their section scores.
 """
 
+import asyncio
+import io
 import logging
 import secrets
 import statistics
@@ -30,6 +32,7 @@ from ..utils.verify_bank import (
     draw,
     load_bank,
 )
+from ..utils.verify_image import render
 from ..utils.verify_store import VerifyStore
 
 log = logging.getLogger(__name__)
@@ -331,25 +334,46 @@ class Verification(commands.Cog):
         except discord.HTTPException as error:
             log.warning("Could not update the verification message for %s: %s", session.user_id, error)
 
+    async def picture(self, drawn: Drawn) -> discord.File | None:
+        """The question drawn as a picture, or None to show it as text."""
+        if not settings.VERIFY_QUESTION_IMAGES:
+            return None
+        try:
+            png = await asyncio.to_thread(render, drawn.question.text, drawn.choices, LETTERS)
+        except Exception:
+            log.exception("Could not draw verification question %s; showing it as text.", drawn.question.id)
+            return None
+        return discord.File(io.BytesIO(png), filename="question.png")
+
     async def show(self, session: Session, interaction: discord.Interaction | None):
         drawn = session.current
+        # Drawn before the timer starts, so the time it takes isn't the member's.
+        picture = await self.picture(drawn)
         view = QuestionView(self, session, drawn)
         session.view = view
         session.shown_at = time.monotonic()
         deadline = int(time.time()) + question_seconds(session.section)
         if drawn.question.typed:
-            choices = "Press **Type your answer** and answer in a few words, using the text."
+            how = "Press **Type your answer** and answer in a few words, using the text."
+        elif picture is not None:
+            how = "Press the letter of your answer."
         else:
-            choices = "\n".join(f"**{LETTERS[i]}.** {choice}" for i, choice in enumerate(drawn.choices))
+            how = "\n".join(f"**{LETTERS[i]}.** {choice}" for i, choice in enumerate(drawn.choices))
+        question = "" if picture is not None else f"{drawn.question.text}\n\n"
         embed = discord.Embed(
             title=f"{session.title()} · "
             f"Question {session.index + 1} of {len(session.parts[session.section])}",
-            description=f"{drawn.question.text}\n\n{choices}\n\nTime runs out <t:{deadline}:R>.",
+            description=f"{question}{how}\n\nTime runs out <t:{deadline}:R>.",
             colour=settings.EMBED_COLOR,
         )
+        if picture is not None:
+            embed.set_image(url="attachment://question.png")
         if drawn.question.source:
             embed.set_footer(text=drawn.question.source)
-        await self.edit(session, interaction, content=None, embed=embed, view=view)
+        await self.edit(
+            session, interaction, content=None, embed=embed, view=view,
+            attachments=[picture] if picture is not None else [],
+        )
 
     async def answer(
         self,
@@ -434,7 +458,7 @@ class Verification(commands.Cog):
                 ),
             )
         embed.add_field(name="Your scores", value="\n".join(scores), inline=False)
-        await self.edit(session, interaction, content=None, embed=embed, view=None)
+        await self.edit(session, interaction, content=None, embed=embed, view=None, attachments=[])
         await self.log_attempt(session, member, passed, reached, granted)
 
     async def grant(self, member: discord.Member, reason: str) -> bool:
