@@ -1,9 +1,9 @@
 """Game accounts for verified members, on every game server in GAME_SERVERS.
 
 Members create, link, list and delete their game accounts with /account, and
-confirm the code SprkLauncher shows with /account verify. Every /account
+confirm the code SprkLauncher or the Android app shows with /account verify. Every /account
 command also works as a prefix command (e.account verify <code> is what
-SprkLauncher tells players to type); the prefix ones that take a password, ask
+SprkLauncher and the Android app tell players to type); the prefix ones that take a password, ask
 for confirmation or show accounts answer with a button only the member can
 press, which opens the same private form or reply. Each
 game server allows a few accounts per member (max_accounts in GAME_SERVERS)
@@ -33,7 +33,7 @@ LEFT = "Left the Discord server"
 BLOCKED = "Blocked from verification"
 # A game server's reply when it doesn't know a launcher code.
 WRONG_CODE_HINT = "wrong or has expired"
-WRONG_CODE = "That code is wrong or has expired. Check the code SprkLauncher shows, or start again there."
+WRONG_CODE = "That code is wrong or has expired. Check the code SprkLauncher or the Android app shows, or start again there."
 
 
 class Server:
@@ -103,7 +103,7 @@ class CreateModal(discord.ui.Modal, title="Create a game account"):
             return
         log.info("%s (%s) created %s on %s", interaction.user, interaction.user.id, username, self.server.name)
         await interaction.followup.send(
-            f"Created `{username}` on **{self.server.name}**. Sign in with it in SprkLauncher.\n\n"
+            f"Created `{username}` on **{self.server.name}**. Sign in with it in SprkLauncher or the Android app.\n\n"
             + describe(self.server, data),
             ephemeral=True,
         )
@@ -316,12 +316,12 @@ class Accounts(commands.Cog):
             username = data["Username"]
             done = "Created" if data.get("Created") else "Linked"
             log.info("%s (%s) %s %s on %s with a launcher code", user, user.id, done.lower(), username, server.name)
-            short = f"{done} `{username}` on **{server.name}**, linked to your Discord account. SprkLauncher signs you in now."
+            short = f"{done} `{username}` on **{server.name}**, linked to your Discord account. SprkLauncher or the Android app signs you in now."
             return short, short + "\n\n" + describe(server, data)
         return None, f"Couldn't confirm the code. {problem}"
 
-    @account.command(name="verify", description="Confirm the code SprkLauncher shows you")
-    @app_commands.describe(code="The code from SprkLauncher, like ABCD-EFGH")
+    @account.command(name="verify", description="Confirm the code SprkLauncher or the Android app shows you")
+    @app_commands.describe(code="The code from SprkLauncher or the Android app, like ABCD-EFGH")
     async def verify(self, interaction: discord.Interaction, code: app_commands.Range[str, 4, 32]):
         if not await self.verified(interaction):
             return
@@ -367,7 +367,7 @@ class Accounts(commands.Cog):
         ][:25]
 
     # Prefix commands: the same /account commands from a normal message
-    # (SprkLauncher shows `e.account verify <code>`), for where slash commands
+    # (SprkLauncher and the Android app show `e.account verify <code>`), for where slash commands
     # don't work.
 
     async def prefix_member(self, ctx: commands.Context) -> bool:
@@ -401,7 +401,7 @@ class Accounts(commands.Cog):
         p = ctx.clean_prefix
         await ctx.reply(
             "Your game accounts:\n"
-            f"`{p}account verify <code>`: confirm the code SprkLauncher shows\n"
+            f"`{p}account verify <code>`: confirm the code SprkLauncher or the Android app shows\n"
             f"`{p}account create [server]`: create a game account\n"
             f"`{p}account link [server]`: link a game account you already have\n"
             f"`{p}account list`: show your game accounts and free slots\n"
@@ -410,7 +410,7 @@ class Accounts(commands.Cog):
             mention_author=False,
         )
 
-    @account_prefix.command(name="verify", help="Confirm the code SprkLauncher shows: account verify <code>")
+    @account_prefix.command(name="verify", help="Confirm the code SprkLauncher or the Android app shows: account verify <code>")
     @commands.guild_only()
     async def verify_prefix(self, ctx: commands.Context, code: str = ""):
         if ctx.guild.id != settings.VERIFY_GUILD_ID:
@@ -426,7 +426,7 @@ class Accounts(commands.Cog):
             return
         if not 4 <= len(code.strip()) <= 32:
             await ctx.send(
-                f"{ctx.author.mention} Type `{ctx.clean_prefix}account verify <code>` with the code SprkLauncher shows, "
+                f"{ctx.author.mention} Type `{ctx.clean_prefix}account verify <code>` with the code SprkLauncher or the Android app shows, "
                 "like `ABCD-EFGH`.",
                 delete_after=30,
             )
