@@ -64,7 +64,7 @@ class GM(commands.Cog):
             "(protianus, mountain, xanadus, an index, or auto)\n"
             f"`{prefix}gm guild-reset <guild> [all|raid|conquest]` — restore a guild's "
             "Guild Raid and/or Guild Conquest bosses to full HP (guild name or ID)\n"
-            f"`{prefix}gm guild-ticket <raid|conquest> <amount> <account ID | guild name>` — "
+            f"`{prefix}gm guild-ticket <raid|conquest> <amount> <account ID | username | guild:<name or ID>>` — "
             "add Guild Raid tickets or Guild Conquest keys to a player or every member of a guild"
         )
 
@@ -173,20 +173,31 @@ class GM(commands.Cog):
         ctx,
         content: Literal["raid", "conquest"],
         amount: commands.Range[int, 1, 1000],
-        account: int | None = None,
+        account: str | None = None,
         guild: str | None = None,
     ):
+        account = account.strip() if account else None
+        # The prefix form has one target slot: `guild:<name or ID>` names a guild.
+        if account and account.lower().startswith("guild:") and guild is None:
+            account, guild = None, account[len("guild:"):]
+        guild = guild.strip() if guild else None
         if (account is None) == (guild is None):
-            await ctx.send("Give either an account ID or a guild.", ephemeral=True)
+            await ctx.send("Give either an account (ID or username) or a guild.", ephemeral=True)
             return
         fields = {"Content": content.capitalize(), "Amount": amount}
-        fields.update({"AccountId": account} if account is not None else guild_fields(guild))
+        # The server takes an account ID or a username, and refuses a value that is both.
+        fields.update({"Player": account} if account is not None else guild_fields(guild))
         result = await self.request(ctx, "/cheat/guild-ticket", fields)
         if result is None:
             return
         kind = "Guild Raid tickets" if content == "raid" else "Guild Conquest keys"
         accounts = result.get("Accounts", [])
-        target = guild_label(result["Guild"]) if result.get("Guild") else f"account {account}"
+        if result.get("Guild"):
+            target = guild_label(result["Guild"])
+        else:
+            target = f"account {accounts[0]['AccountId']}" if accounts else account
+            if not account.isdigit():
+                target += f" ({account})"
         embed = discord.Embed(
             title=f"Added {amount} {kind} to {target}",
             colour=settings.EMBED_COLOR,
