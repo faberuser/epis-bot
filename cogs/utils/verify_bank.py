@@ -7,6 +7,7 @@ by Git), upload it to the bot's data volume at VERIFY_QUESTIONS_PATH, and run
 
 import json
 import random
+import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,13 +18,34 @@ OPTIONAL = {"typed"}
 LETTERS = "ABCDE"
 MAX_QUESTION_LENGTH = 2000
 MAX_CHOICE_LENGTH = 200
-MAX_TYPED_LENGTH = 100
+MAX_TYPED_LENGTH = 150
 MAX_ACCEPTED = 20
+MAX_KEYWORDS = 20  # groups, and words in each group
+
+Phrase = tuple[str, ...]
 
 
 def normalize(text: str) -> str:
-    """How typed answers are compared: capitals, spaces and punctuation don't count."""
+    """How exact typed answers are compared: capitals, spaces and punctuation don't count."""
     return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
+
+
+def words(text: str) -> Phrase:
+    """A text's words, without capitals or punctuation: "Ben's mom!" -> ("ben", "s", "mom")."""
+    return tuple(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold()))
+
+
+def _same_word(typed: str, key: str) -> bool:
+    # A plural or third-person "s" still counts: "apples" for "apple", "drives" for "drive".
+    return typed in (key, key + "s", key + "es")
+
+
+def contains(answer: Phrase, phrase: Phrase) -> bool:
+    """Whether the phrase's words appear in a row in the answer."""
+    n = len(phrase)
+    return any(
+        all(_same_word(answer[i + k], phrase[k]) for k in range(n)) for i in range(len(answer) - n + 1)
+    )
 
 
 class BankError(Exception):
@@ -38,7 +60,22 @@ class Question:
     choices: tuple[str, ...]  # empty for a typed question
     answer: str  # the right choice, or a typed question's main accepted answer
     source: str = ""  # credit shown under the question, e.g. for CC BY-SA text
-    accepted: frozenset[str] = frozenset()  # a typed question's answers, normalized
+    accepted: frozenset[str] = frozenset()  # a typed question's exact answers, normalized
+    # A typed answer is also right when it has a word from every keyword group
+    # and none of the reject words.
+    keywords: tuple[tuple[Phrase, ...], ...] = ()
+    reject: tuple[Phrase, ...] = ()
+    group: str = ""  # questions on the same passage: a test asks at most one
+
+    def accepts(self, typed: str) -> bool:
+        if normalize(typed) in self.accepted:
+            return True
+        if not self.keywords:
+            return False
+        answer = words(typed)
+        return all(any(contains(answer, alt) for alt in group) for group in self.keywords) and not any(
+            contains(answer, bad) for bad in self.reject
+        )
 
     @property
     def typed(self) -> bool:
@@ -55,7 +92,7 @@ class Drawn:
     def is_correct(self, response: int | str) -> bool:
         """A choice's index, or a typed answer."""
         if isinstance(response, str):
-            return normalize(response) in self.question.accepted
+            return self.question.accepts(response)
         return self.choices[response] == self.question.answer
 
 
@@ -106,24 +143,45 @@ def _question(section, position, raw, seen) -> Question:
     return Question(qid, section, text.strip(), choices, answer, source.strip())
 
 
-def _typed(raw, where, qid, text, source) -> Question:
-    """A typed question: "answer" (one text) or "answers" (every accepted text)."""
-    answers = raw.get("answers", [raw["answer"]] if "answer" in raw else None)
+def _texts(value, where, name, most) -> list[str]:
     if (
-        not isinstance(answers, list)
-        or not 1 <= len(answers) <= MAX_ACCEPTED
-        or any(not isinstance(a, str) or len(a) > MAX_TYPED_LENGTH for a in answers)
+        not isinstance(value, list)
+        or len(value) > most
+        or any(not isinstance(v, str) or not words(v) or len(v) > MAX_TYPED_LENGTH for v in value)
     ):
         raise BankError(
-            f"{where}: a typed question needs \"answer\" or \"answers\" (1 to {MAX_ACCEPTED} texts "
-            f"of at most {MAX_TYPED_LENGTH} characters)"
+            f"{where}: {name} must be a list of at most {most} texts, each with a letter or digit "
+            f"and at most {MAX_TYPED_LENGTH} characters"
         )
-    accepted = frozenset(normalize(a) for a in answers)
-    if "" in accepted:
-        raise BankError(f"{where}: every answer needs a letter or digit (punctuation and spaces don't count)")
+    return value
+
+
+def _typed(raw, where, qid, text, source) -> Question:
+    """A typed question. Right answers are "answer"/"answers" (exact, ignoring
+    capitals, spaces and punctuation) and, with "keywords", any answer holding
+    a word from each group and none of the "reject" words."""
     if "choices" in raw:
         raise BankError(f"{where}: typed questions have no choices")
-    return Question(qid, "typed", text.strip(), (), answers[0].strip(), source.strip(), accepted)
+    answers = _texts(raw.get("answers", [raw["answer"]] if "answer" in raw else []), where, "answers", MAX_ACCEPTED)
+    groups = raw.get("keywords", [])
+    if not isinstance(groups, list) or len(groups) > MAX_KEYWORDS:
+        raise BankError(f"{where}: keywords must be a list of at most {MAX_KEYWORDS} groups of words")
+    keywords = tuple(
+        tuple(words(w) for w in _texts(group, where, "each keyword group", MAX_KEYWORDS)) for group in groups
+    )
+    if any(not group for group in keywords):
+        raise BankError(f"{where}: a keyword group is empty")
+    reject = tuple(words(w) for w in _texts(raw.get("reject", []), where, "reject", MAX_KEYWORDS))
+    if not answers and not keywords:
+        raise BankError(f"{where}: a typed question needs \"answer\", \"answers\" or \"keywords\"")
+    group = raw.get("group", "")
+    if not isinstance(group, str):
+        raise BankError(f"{where}: group must be text")
+    main = answers[0].strip() if answers else " / ".join(" ".join(g[0]) for g in keywords)
+    return Question(
+        qid, "typed", text.strip(), (), main, source.strip(),
+        frozenset(normalize(a) for a in answers), keywords, reject, group.strip(),
+    )
 
 
 def load_bank(path) -> dict[str, tuple[Question, ...]]:
@@ -152,12 +210,18 @@ def load_bank(path) -> dict[str, tuple[Question, ...]]:
 
 
 def draw(questions, count: int, rng: random.Random) -> list[Drawn]:
-    """Pick `count` questions in random order; 0, or more than there are, takes all."""
+    """Pick `count` questions in random order; 0, or more than there are, takes all.
+    At most one question of each group (the same passage) is picked."""
     if not questions:
         return []
     if not 0 < count < len(questions):
         count = len(questions)
-    return [
-        Drawn(question, tuple(rng.sample(question.choices, len(question.choices))))
-        for question in rng.sample(list(questions), count)
-    ]
+    picked, groups = [], set()
+    for question in rng.sample(list(questions), len(questions)):
+        if question.group and question.group in groups:
+            continue
+        groups.add(question.group or question.id)
+        picked.append(question)
+        if len(picked) == count:
+            break
+    return [Drawn(q, tuple(rng.sample(q.choices, len(q.choices)))) for q in picked]

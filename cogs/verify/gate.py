@@ -162,7 +162,9 @@ class QuestionView(discord.ui.View):
 
 
 class AnswerModal(discord.ui.Modal, title="Your answer"):
-    text = discord.ui.TextInput(label="Answer", max_length=MAX_TYPED_LENGTH)
+    text = discord.ui.TextInput(
+        label="Answer", max_length=MAX_TYPED_LENGTH, placeholder="Answer in a few words, from the text"
+    )
 
     def __init__(self, view: QuestionView, seconds: float):
         super().__init__(timeout=seconds)
@@ -336,7 +338,7 @@ class Verification(commands.Cog):
         session.shown_at = time.monotonic()
         deadline = int(time.time()) + question_seconds(session.section)
         if drawn.question.typed:
-            choices = "Press **Type your answer** and write it in the box."
+            choices = "Press **Type your answer** and answer in a few words, using the text."
         else:
             choices = "\n".join(f"**{LETTERS[i]}.** {choice}" for i, choice in enumerate(drawn.choices))
         embed = discord.Embed(

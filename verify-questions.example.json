@@ -50,11 +50,34 @@
   "typed": [
     {
       "id": "typed-example-1",
-      "question": "EXAMPLE ONLY. Type the correct form of the word in brackets: \"Yesterday I ___ to the shop.\" (go)",
-      "answer": "went"
+      "group": "example-bus",
+      "question": "EXAMPLE ONLY. Read:\n> Ben usually takes the bus. Today the bus broke down, so his mother drove him.\n\n**Who took Ben to school today?**",
+      "keywords": [
+        [
+          "mother",
+          "mom",
+          "mum"
+        ]
+      ],
+      "reject": [
+        "father",
+        "dad"
+      ]
     },
     {
       "id": "typed-example-2",
+      "group": "example-bus",
+      "question": "EXAMPLE ONLY. Read:\n> Ben usually takes the bus. Today the bus broke down, so his mother drove him.\n\n**Why didn't Ben take the bus today?**",
+      "keywords": [
+        [
+          "broke",
+          "broken",
+          "not working"
+        ]
+      ]
+    },
+    {
+      "id": "typed-example-3",
       "question": "EXAMPLE ONLY. Which program do you launch on Windows? Type its name.",
       "answers": [
         "SprkLauncher.exe",
