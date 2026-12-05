@@ -12,7 +12,8 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-SECTIONS = ("english", "rules", "typed")
+# The parts of a test, in the order they're asked.
+SECTIONS = ("english", "typed", "rules")
 # Sections a bank may leave out; the test then skips that part.
 OPTIONAL = {"typed"}
 LETTERS = "ABCDE"

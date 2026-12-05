@@ -1,5 +1,5 @@
-"""New-member verification: a short English test, a server rules and install quiz,
-and (when the bank has them) questions answered by typing.
+"""New-member verification: a short English test, reading questions answered by
+typing (when the bank has them), then a server rules and install quiz.
 
 Members press Start on the panel in the verification channel and answer in private
 (ephemeral) messages, one timed question at a time. Passing grants
@@ -553,8 +553,8 @@ class Verification(commands.Cog):
                 "Before you can see the rest of the server, you need to pass a short test.\n\n"
                 "1. Read the rules and the install guide carefully.\n"
                 "2. Press **Start verification** below.\n"
-                "3. Answer a short English test, then questions about the rules and the "
-                "install guide; some you answer by typing. Each question is timed.\n\n"
+                "3. Answer a short English test, a few reading questions you answer by typing, "
+                "then questions about the rules and the install guide. Each question is timed.\n\n"
                 "If you don't pass, you can try again after a wait."
             ),
         )

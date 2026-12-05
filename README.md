@@ -12,7 +12,7 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - King's Raid Guide from KR Encyclopedia (the bot need to be in the server).
 - Softcap and other things.
 - GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss.
-- New-member verification: a timed English test and a rules/install quiz before members see the server.
+- New-member verification: a timed English test, typed reading questions and a rules/install quiz before members see the server.
 - Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`.
 - `/say` for members with Manage Server: post as the bot, with Discord markdown, typed in a form or from an attached `.md`/`.txt` file (longer text is split into several messages). Pings are off unless `allow_mentions` is on. `/say-edit <message link>` edits a message the bot posted. `e.say [#channel] <text>` (or with a file attached) does the same from a normal message, which keeps markdown and line breaks as typed; it never pings.
 
@@ -86,7 +86,7 @@ Members press **Start verification** in the verification channel and answer in p
 
 The questions and answers are private: they are not in this repository or the Docker image (which copies only the files `.dockerignore` lists), so testers can't look them up. Write the bank following [verify-questions.example.json](verify-questions.example.json): an `english` list and a `rules` list, each question with a unique `id`, the `question`, 2 to 5 `choices`, and the `answer`, written as one of the choices (capitals don't matter). An optional `source` is shown under the question as a credit line, e.g. `Text: Simple English Wikipedia, CC BY-SA 4.0` for adapted Wikipedia passages. Keep your copy at `data/verify/questions.json`, which Git ignores.
 
-An optional `typed` list adds a third part where members type each answer instead of choosing one, usually about a short passage shown in the question. A typed question has no `choices`; it is right when the answer either matches one of its `answers` exactly (capitals, spaces and punctuation ignored), or holds at least one word from **every** group in `keywords` and none of the words in `reject` (e.g. `"keywords": [["mother", "mom", "mum"]], "reject": ["father"]` accepts "his mom drove him"). A plural `s` still matches. Questions with the same `group` (the same passage) are never asked in one test. Keep `reject` to words a right answer wouldn't use. The moderator log shows what each member typed.
+An optional `typed` list adds a part between English and rules where members type each answer instead of choosing one, usually about a short passage shown in the question. A typed question has no `choices`; it is right when the answer either matches one of its `answers` exactly (capitals, spaces and punctuation ignored), or holds at least one word from **every** group in `keywords` and none of the words in `reject` (e.g. `"keywords": [["mother", "mom", "mum"]], "reject": ["father"]` accepts "his mom drove him"). A plural `s` still matches. Questions with the same `group` (the same passage) are never asked in one test. Keep `reject` to words a right answer wouldn't use. The moderator log shows what each member typed.
 
 With the Docker deployment, put it on the host at `/root/epis-bot/data/verify/questions.json` (the bot's data folder, see [Docker data folder](#docker-data-folder)), readable by the bot's user:
 
