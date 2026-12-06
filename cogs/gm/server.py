@@ -35,6 +35,15 @@ def guild_label(info):
     return f"{info.get('GuildName')} (#{info.get('GuildId')})"
 
 
+# What each ticket command adds: server Content value and the name shown.
+TICKETS = {
+    "raid": ("Raid", "Guild Raid tickets"),
+    "conquest": ("Conquest", "Guild Conquest keys"),
+    "shakmeh": ("Shakmeh", "Devourer Shakmeh tickets"),
+    "eclipse": ("Eclipse", "Eclipse keys"),
+}
+
+
 class GM(commands.Cog):
     def __init__(self, client):
         self.client = client
@@ -65,7 +74,11 @@ class GM(commands.Cog):
             f"`{prefix}gm guild-reset <guild> [all|raid|conquest]` — restore a guild's "
             "Guild Raid and/or Guild Conquest bosses to full HP (guild name or ID)\n"
             f"`{prefix}gm guild-ticket <raid|conquest> <amount> <account ID | username | guild:<name or ID>>` — "
-            "add Guild Raid tickets or Guild Conquest keys to a player or every member of a guild"
+            "add Guild Raid tickets or Guild Conquest keys to a player or every member of a guild\n"
+            f"`{prefix}gm shakmeh-ticket <amount> <account ID | username | guild:<name or ID>>` — "
+            "add Devourer Shakmeh tickets (may go past the normal cap)\n"
+            f"`{prefix}gm eclipse-ticket <amount> <account ID | username | guild:<name or ID>>` — "
+            "add Eclipse keys (may go past the normal cap)"
         )
 
     @gm.command(
@@ -176,6 +189,38 @@ class GM(commands.Cog):
         account: str | None = None,
         guild: str | None = None,
     ):
+        await self.add_tickets(ctx, content, amount, account, guild)
+
+    @gm.command(
+        name="shakmeh-ticket",
+        aliases=["shakmehticket", "st"],
+        description="Add Devourer Shakmeh tickets to a player or a whole guild",
+    )
+    async def shakmeh_ticket(
+        self,
+        ctx,
+        amount: commands.Range[int, 1, 1000],
+        account: str | None = None,
+        guild: str | None = None,
+    ):
+        await self.add_tickets(ctx, "shakmeh", amount, account, guild)
+
+    @gm.command(
+        name="eclipse-ticket",
+        aliases=["eclipseticket", "et"],
+        description="Add Eclipse keys to a player or a whole guild",
+    )
+    async def eclipse_ticket(
+        self,
+        ctx,
+        amount: commands.Range[int, 1, 1000],
+        account: str | None = None,
+        guild: str | None = None,
+    ):
+        await self.add_tickets(ctx, "eclipse", amount, account, guild)
+
+    async def add_tickets(self, ctx, content, amount, account, guild):
+        """Shared by the ticket commands: add `amount` of `content` to a player or a guild."""
         account = account.strip() if account else None
         # The prefix form has one target slot: `guild:<name or ID>` names a guild.
         if account and account.lower().startswith("guild:") and guild is None:
@@ -184,13 +229,15 @@ class GM(commands.Cog):
         if (account is None) == (guild is None):
             await ctx.send("Give either an account (ID or username) or a guild.", ephemeral=True)
             return
-        fields = {"Content": content.capitalize(), "Amount": amount}
+        server_content, kind = TICKETS[content]
+        fields = {"Content": server_content, "Amount": amount}
         # The server takes an account ID or a username, and refuses a value that is both.
         fields.update({"Player": account} if account is not None else guild_fields(guild))
-        result = await self.request(ctx, "/cheat/guild-ticket", fields)
+        # Raid/Conquest keep the original route, which older servers also serve.
+        path = "/cheat/guild-ticket" if content in ("raid", "conquest") else "/cheat/ticket"
+        result = await self.request(ctx, path, fields)
         if result is None:
             return
-        kind = "Guild Raid tickets" if content == "raid" else "Guild Conquest keys"
         accounts = result.get("Accounts", [])
         if result.get("Guild"):
             target = guild_label(result["Guild"])
