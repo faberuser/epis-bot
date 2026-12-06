@@ -545,6 +545,10 @@ class Verification(commands.Cog):
         shown = session.message.embeds[0].copy() if session.message and session.message.embeds else None
         if shown is not None:
             shown.description = session.prompt + ("Answered." if response is not None else "⏰ Time ran out.")
+            if shown.image.url:
+                # The sent embed holds the picture's CDN link; pointing it back at the
+                # attachment keeps the picture inside the embed instead of beside it.
+                shown.set_image(url="attachment://question.png")
             closed["embed"] = shown
         try:
             if interaction is not None:
