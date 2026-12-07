@@ -85,6 +85,26 @@ def length(case: dict) -> str:
     return f"Until <t:{until}:f> (<t:{until}:R>)" if until else "Permanent"
 
 
+# Hardware IDs the game client sends, by kind.
+HARDWARE = {"machine": "Windows install", "smbios": "motherboard", "volume": "system disk"}
+
+
+def reason(link: str | None = None, via: str | None = None) -> str:
+    """Why the chain reached an account, from the game server's ban_link and
+    the nick it was linked through: "same PC (motherboard) as Nick". Empty for
+    bans from before game servers recorded it (posts stored then have neither)."""
+    if link == "device":
+        why = "same device"
+    elif link and link.startswith("hardware:"):
+        kind = HARDWARE.get(link.split(":", 1)[1])
+        why = f"same PC ({kind})" if kind else "same PC"
+    elif link == "discord":
+        why = "same Discord account"
+    else:
+        return ""
+    return f"{why} as {text(via)}" if via else why
+
+
 class Shame(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -171,7 +191,8 @@ class Shame(commands.Cog):
     def linked(self, origin: str, case: dict, shared: dict[str, dict[str, dict]], before: dict | None) -> dict:
         """The accounts and Discord members the ban reached besides the named
         account, per game server: {server: {"accounts": [[nick, username]],
-        "hidden": n, "members": [ids]}}. A server that didn't answer keeps what
+        "hidden": n, "members": [ids]}}, each account [nick, username, link,
+        via] (see `reason`). A server that didn't answer keeps what
         the post showed before; the named server falls back to the case itself."""
         result: dict[str, dict] = {}
         for server in self.servers:
@@ -180,7 +201,7 @@ class Shame(commands.Cog):
                 if there is None:
                     continue
                 accounts = [
-                    [account["Nick"], account.get("Username")]
+                    [account["Nick"], account.get("Username"), account.get("Link"), account.get("Via")]
                     for account in there["Accounts"]
                     if not (server == origin and account["AccountId"] == case["AccountId"])
                 ]
@@ -191,7 +212,10 @@ class Shame(commands.Cog):
                 result[server] = before[server]
                 continue
             elif server == origin:
-                accounts = [[other["Nick"], other.get("Username")] for other in case["Others"]]
+                accounts = [
+                    [other["Nick"], other.get("Username"), other.get("Link"), other.get("Via")]
+                    for other in case["Others"]
+                ]
                 hidden = max(case["Accounts"] - 1 - len(accounts), 0)
                 members = case["DiscordMembers"]
             else:
@@ -218,9 +242,11 @@ class Shame(commands.Cog):
         # devices or Discord members, and the other Discord members.
         others, more, members = [], 0, []
         for there, found in linked.items():
-            for nick, username in found["accounts"]:
+            for nick, username, *why in found["accounts"]:
                 name = f"{text(nick)} (`{username}`)" if username else text(nick)
-                others.append(f"• {name}" + (f" on {text(there)}" if there != server else ""))
+                where = f" on {text(there)}" if there != server else ""
+                because = reason(*why)
+                others.append(f"• {name}{where}" + (f": {because}" if because else ""))
             more += found["hidden"]
             members += [member for member in found["members"] if member not in members]
         if others or more:
