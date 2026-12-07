@@ -431,7 +431,7 @@ class Accounts(commands.Cog):
     @account_prefix.command(name="verify", help="Confirm the code SprkLauncher or the Android app shows: account verify <code>")
     @commands.guild_only()
     async def verify_prefix(self, ctx: commands.Context, code: str = ""):
-        if ctx.guild.id != settings.VERIFY_GUILD_ID:
+        if ctx.guild is None or ctx.guild.id != settings.VERIFY_GUILD_ID:
             return
         # Whoever confirms a code first gets the link: never leave one readable.
         try:
@@ -489,7 +489,7 @@ class Accounts(commands.Cog):
     @account_prefix.command(name="list", help="Show your game accounts and free slots: account list")
     @commands.guild_only()
     async def list_prefix(self, ctx: commands.Context):
-        if ctx.guild.id != settings.VERIFY_GUILD_ID:
+        if ctx.guild is None or ctx.guild.id != settings.VERIFY_GUILD_ID:
             return
         async def show(interaction: discord.Interaction):
             await interaction.response.defer(ephemeral=True, thinking=True)
