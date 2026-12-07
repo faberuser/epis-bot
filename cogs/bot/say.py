@@ -53,10 +53,16 @@ def mentions(allow: bool) -> discord.AllowedMentions:
     return discord.AllowedMentions.all() if allow else discord.AllowedMentions.none()
 
 
-def can_post(member: discord.Member, channel) -> str | None:
+# Channels /say can post in and edit messages of.
+POSTABLE = (discord.TextChannel, discord.Thread, discord.VoiceChannel)
+
+
+def can_post(member: discord.abc.User, channel) -> str | None:
     """Why the member or the bot can't post there, or None."""
-    if not isinstance(channel, (discord.TextChannel, discord.Thread, discord.VoiceChannel)):
+    if not isinstance(channel, POSTABLE):
         return "Pick a text channel or thread."
+    if not isinstance(member, discord.Member):
+        return "Use this in a server."
     if not member.guild_permissions.manage_guild:
         return "You need the Manage Server permission."
     mine = channel.permissions_for(member)
@@ -68,7 +74,9 @@ def can_post(member: discord.Member, channel) -> str | None:
     return None
 
 
-async def post(channel, text: str, allow_mentions: bool) -> discord.Message:
+async def post(channel, text: str, allow_mentions: bool) -> discord.Message | None:
+    """Send the text, split as needed; the first message, or None if the text
+    was only blank lines (nothing sent)."""
     first = None
     for piece in split_message(text):
         message = await channel.send(piece, allowed_mentions=mentions(allow_mentions))
@@ -95,6 +103,9 @@ class SayModal(discord.ui.Modal, title="Post as the bot"):
             message = await post(self.channel, self.text.value, self.allow_mentions)
         except discord.HTTPException as error:
             await interaction.followup.send(f"Couldn't post it: {error.text or error}", ephemeral=True)
+            return
+        if message is None:
+            await interaction.followup.send("There was nothing to post: the message was blank.", ephemeral=True)
             return
         log.info("%s (%s) posted with /say in #%s", interaction.user, interaction.user.id, self.channel)
         await interaction.followup.send(f"Posted: {message.jump_url}", ephemeral=True)
@@ -163,6 +174,9 @@ class Say(commands.Cog):
         except discord.HTTPException as error:
             await interaction.followup.send(f"Couldn't post it: {error.text or error}", ephemeral=True)
             return
+        if message is None:
+            await interaction.followup.send("That file has only blank lines.", ephemeral=True)
+            return
         parts = len(split_message(text.replace("\r\n", "\n")))
         log.info("%s (%s) posted %s with /say in #%s", interaction.user, interaction.user.id, file.filename, target)
         await interaction.followup.send(
@@ -174,10 +188,12 @@ class Say(commands.Cog):
     async def say_prefix(self, ctx: commands.Context):
         """A normal message keeps its markdown and line breaks, so the text is
         taken as typed: everything after the command, or an attached file."""
+        if ctx.guild is None or not isinstance(ctx.author, discord.Member):
+            return
         if not ctx.author.guild_permissions.manage_guild:
             await ctx.reply("You need the Manage Server permission.", mention_author=False)
             return
-        text = ctx.message.content[len(ctx.prefix) + len(ctx.invoked_with):]
+        text = ctx.message.content[len(ctx.prefix or "") + len(ctx.invoked_with or ""):]
         target = ctx.channel
         # An optional channel mention first: say #announcements ...
         match = re.match(r"\s*<#(\d+)>", text)
@@ -211,6 +227,9 @@ class Say(commands.Cog):
         except discord.HTTPException as error:
             await ctx.reply(f"Couldn't post it: {error.text or error}", mention_author=False)
             return
+        if message is None:
+            await ctx.reply("There was nothing to post: the message was blank.", mention_author=False)
+            return
         log.info("%s (%s) posted with %ssay in #%s", ctx.author, ctx.author.id, ctx.prefix, target)
         if target == ctx.channel:
             try:
@@ -229,20 +248,20 @@ class Say(commands.Cog):
     @app_commands.default_permissions(manage_guild=True)
     async def say_edit(self, interaction: discord.Interaction, message_link: str, allow_mentions: bool = False):
         match = MESSAGE_LINK.search(message_link)
-        if not match or int(match.group(1)) != interaction.guild_id:
+        if interaction.guild is None or not match or int(match.group(1)) != interaction.guild_id:
             await interaction.response.send_message("That isn't a link to a message in this server.", ephemeral=True)
             return
         channel = interaction.guild.get_channel_or_thread(int(match.group(2)))
         problem = can_post(interaction.user, channel)
-        if problem:
-            await interaction.response.send_message(problem, ephemeral=True)
+        if problem or not isinstance(channel, POSTABLE):
+            await interaction.response.send_message(problem or "Pick a text channel or thread.", ephemeral=True)
             return
         try:
             message = await channel.fetch_message(int(match.group(3)))
         except discord.HTTPException:
             await interaction.response.send_message("I can't find that message.", ephemeral=True)
             return
-        if message.author.id != self.bot.user.id:
+        if self.bot.user is None or message.author.id != self.bot.user.id:
             await interaction.response.send_message("I can only edit my own messages.", ephemeral=True)
             return
         await interaction.response.send_modal(EditModal(message, allow_mentions))

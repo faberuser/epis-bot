@@ -38,7 +38,9 @@ FONTS = {
 
 
 @lru_cache(maxsize=4)
-def font(weight: str, size: int = SIZE) -> ImageFont.FreeTypeFont:
+def font(weight: str, size: int = SIZE) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    # Without FreeType, load_default gives Pillow's basic bitmap font; callers
+    # only measure (getlength) and draw text, which both kinds do.
     override = os.getenv("VERIFY_FONT_BOLD" if weight == "bold" else "VERIFY_FONT", "").strip()
     for path in ([override] if override else []) + FONTS[weight]:
         if os.path.exists(path):

@@ -189,6 +189,15 @@ GM_CHANNEL_IDS = _gm_channel_ids()
 VERIFY_GUILD_ID = _integer("VERIFY_GUILD_ID", 0)
 VERIFY_MEMBER_ROLE_ID = _integer("VERIFY_MEMBER_ROLE_ID", 0)
 VERIFY_LOG_CHANNEL_ID = _integer("VERIFY_LOG_CHANNEL_ID", 0)
+# Hall of Shame: new game bans, public and (fuller) for staff; blank disables each.
+SHAME_CHANNEL_ID = _integer("SHAME_CHANNEL_ID", 0)
+SHAME_STAFF_CHANNEL_ID = _integer("SHAME_STAFF_CHANNEL_ID", 0)
+# Security flag kinds the staff channel is alerted to; "none" turns alerts off.
+SHAME_ALERT_KINDS = [
+    kind.strip()
+    for kind in (os.getenv("SHAME_ALERT_KINDS", "").strip() or "honeypot,decoy").split(",")
+    if kind.strip() and kind.strip().lower() != "none"
+]
 VERIFY_ENABLED = bool(VERIFY_GUILD_ID and VERIFY_MEMBER_ROLE_ID)
 # The private question bank: uploaded to the data volume, never committed.
 VERIFY_QUESTIONS_PATH = _project_path(
