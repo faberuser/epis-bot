@@ -4,11 +4,13 @@ Every minute the bot asks each game server in GAME_SERVERS for the ban cases it
 made since last time (`shame` on /cheat/ban) and posts each one to
 SHAME_CHANNEL_ID: the account the ban was made on (its game nickname and
 username, and the Discord member linked to it), the reason, the game server and
-how long it lasts. Accounts and members the ban only reached through a shared
-device or Discord member are left out of the public post, since they may be
-family or a shared PC; SHAME_STAFF_CHANNEL_ID, if set, gets a fuller post with
-them. A case mirrored from another game server is posted only by the server it
-came from. When a ban is lifted or runs out, the bot deletes the public post
+how long it lasts, and the rest of the chain the ban reached: accounts on the
+same devices or Discord members (nickname and username) and the other Discord
+members linked to them. SHAME_STAFF_CHANNEL_ID, if set, gets the same post with
+the case and account IDs and how many accounts, devices and members it reached.
+A case mirrored from another game server is posted only by the server it came
+from, and that post lists the accounts the other servers banned under the same
+case (`shame-shared`) with their server; the bot edits it as they ban more. When a ban is lifted or runs out, the bot deletes the public post
 and marks the staff post as lifted. No IP addresses, locations or device IDs
 are ever posted. On first start the bot begins with the next new ban, without
 posting older ones.
@@ -22,6 +24,7 @@ so a cheater can't tell which change was caught. Keep the staff channel
 private for the same reason.
 """
 
+import json
 import logging
 import sqlite3
 import time
@@ -38,6 +41,8 @@ log = logging.getLogger(__name__)
 BAN_PATH = "/cheat/ban"
 DATABASE = settings.VERIFY_QUESTIONS_PATH.parent / "shame.sqlite3"
 SHAME_COLOR = discord.Colour.dark_red()
+# Linked Discord members named in a post (each one is a Discord lookup).
+MAX_MEMBERS = 10
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS shame_cursor (
     server TEXT PRIMARY KEY,
@@ -53,10 +58,26 @@ CREATE TABLE IF NOT EXISTS shame_posts (
     PRIMARY KEY (server, case_id)
 );
 """
+# Added later: the case's ShareId on every game server, the case as `shame`
+# gave it (to rebuild the post) and the linked accounts the post shows now.
+ADDED_COLUMNS = ("share_id TEXT", "case_json TEXT", "linked TEXT")
 
 
 def text(value) -> str:
     return discord.utils.escape_markdown(str(value)) if value else "—"
+
+
+def fit(lines: list[str], hidden: int = 0, limit: int = 1024) -> str:
+    """Whole lines up to an embed field's limit, then how many weren't shown
+    (`hidden`: more than `lines` holds)."""
+    shown: list[str] = []
+    for index, line in enumerate(lines):
+        rest = len(lines) - index - 1 + hidden
+        if len("\n".join([*shown, line] + ([f"…and {rest} more"] if rest else []))) > limit:
+            hidden += len(lines) - index
+            break
+        shown.append(line)
+    return "\n".join(shown + ([f"…and {hidden} more"] if hidden else []))
 
 
 def length(case: dict) -> str:
@@ -72,6 +93,10 @@ class Shame(commands.Cog):
         self.db = sqlite3.connect(DATABASE)
         with self.db:
             self.db.executescript(SCHEMA)
+            have = {row[1] for row in self.db.execute("PRAGMA table_info(shame_posts)")}
+            for column in ADDED_COLUMNS:
+                if column.split()[0] not in have:
+                    self.db.execute(f"ALTER TABLE shame_posts ADD COLUMN {column}")
 
     async def cog_load(self):
         self.feed.start()
@@ -126,7 +151,57 @@ class Shame(commands.Cog):
             shown += f" ({text(user.global_name)})"
         return f"{shown}\n<@{discord_id}>"
 
-    async def public_embed(self, server: str, case: dict) -> discord.Embed:
+    # The chain across game servers
+
+    async def shared(self, share_ids: list[str]) -> dict[str, dict[str, dict]]:
+        """Each server's case for each ShareId: {server: {share_id: case}}.
+        A server that can't answer is left out."""
+        found: dict[str, dict[str, dict]] = {}
+        if not share_ids:
+            return found
+        for server, api in self.servers.items():
+            try:
+                reply = await api.post(BAN_PATH, {"Action": "shame-shared", "ShareIds": ",".join(share_ids)})
+            except GMError as error:
+                log.warning("Could not fetch shared ban cases from %s: %s", server, error)
+                continue
+            found[server] = {case["ShareId"]: case for case in reply.get("Cases") or []}
+        return found
+
+    def linked(self, origin: str, case: dict, shared: dict[str, dict[str, dict]], before: dict | None) -> dict:
+        """The accounts and Discord members the ban reached besides the named
+        account, per game server: {server: {"accounts": [[nick, username]],
+        "hidden": n, "members": [ids]}}. A server that didn't answer keeps what
+        the post showed before; the named server falls back to the case itself."""
+        result: dict[str, dict] = {}
+        for server in self.servers:
+            if server in shared:
+                there = shared[server].get(case.get("ShareId") or "")
+                if there is None:
+                    continue
+                accounts = [
+                    [account["Nick"], account.get("Username")]
+                    for account in there["Accounts"]
+                    if not (server == origin and account["AccountId"] == case["AccountId"])
+                ]
+                own = 1 if server == origin else 0
+                hidden = max(there["AccountCount"] - own - len(accounts), 0)
+                members = there["DiscordMembers"]
+            elif before and server in before:
+                result[server] = before[server]
+                continue
+            elif server == origin:
+                accounts = [[other["Nick"], other.get("Username")] for other in case["Others"]]
+                hidden = max(case["Accounts"] - 1 - len(accounts), 0)
+                members = case["DiscordMembers"]
+            else:
+                continue
+            members = sorted(member for member in members if member != case.get("DiscordId"))
+            if accounts or hidden or members:
+                result[server] = {"accounts": accounts, "hidden": hidden, "members": members}
+        return result
+
+    async def public_embed(self, server: str, case: dict, linked: dict) -> discord.Embed:
         embed = discord.Embed(
             title=f"Banned: {text(case['Nick'])}",
             colour=SHAME_COLOR,
@@ -139,31 +214,37 @@ class Shame(commands.Cog):
         embed.add_field(name="Game server", value=text(server))
         embed.add_field(name="Ban", value=length(case))
         embed.add_field(name="Banned", value=f"<t:{case['Created']}:f>")
-        return embed
-
-    async def staff_embed(self, server: str, case: dict) -> discord.Embed:
-        embed = await self.public_embed(server, case)
-        embed.title = f"Case {case['CaseId']}: {text(case['Nick'])}"
-        embed.add_field(name="Account ID", value=str(case["AccountId"]))
-        embed.add_field(
-            name="Reach",
-            value=f"{case['Accounts']} account(s), {case['Devices']} device(s), "
-            f"{len(case['DiscordMembers'])} Discord member(s)",
-        )
-        others = [
-            f"• {text(other['Nick'])} (`{other['Username']}`)" if other.get("Username") else f"• {text(other['Nick'])}"
-            for other in case["Others"]
-        ]
-        if others:
+        # The rest of the chain on every game server: accounts on the same
+        # devices or Discord members, and the other Discord members.
+        others, more, members = [], 0, []
+        for there, found in linked.items():
+            for nick, username in found["accounts"]:
+                name = f"{text(nick)} (`{username}`)" if username else text(nick)
+                others.append(f"• {name}" + (f" on {text(there)}" if there != server else ""))
+            more += found["hidden"]
+            members += [member for member in found["members"] if member not in members]
+        if others or more:
+            embed.add_field(name="Linked accounts also banned", value=fit(others, more), inline=False)
+        if members:
+            names = [(await self.discord_name(member)).replace("\n", " ") for member in members[:MAX_MEMBERS]]
             embed.add_field(
-                name="Also banned through a shared device or Discord member",
-                value="\n".join(others)[:1024],
+                name="Linked Discord members also banned",
+                value=fit(names, max(len(members) - MAX_MEMBERS, 0)),
                 inline=False,
             )
-        members = [f"<@{member}>" for member in case["DiscordMembers"]]
-        if members:
-            embed.add_field(name="Discord members banned", value=" ".join(members)[:1024], inline=False)
-        embed.set_footer(text="Staff only. Check linked accounts before acting on them: a shared PC links family too.")
+        return embed
+
+    async def staff_embed(self, server: str, case: dict, linked: dict) -> discord.Embed:
+        embed = await self.public_embed(server, case, linked)
+        embed.title = f"Case {case['CaseId']}: {text(case['Nick'])}"
+        embed.add_field(name="Account ID", value=str(case["AccountId"]))
+        accounts = 1 + sum(len(found["accounts"]) + found["hidden"] for found in linked.values())
+        servers = len({server, *linked})
+        embed.add_field(
+            name="Reach",
+            value=f"{accounts} account(s) on {servers} game server(s), {case['Devices']} device(s) on {text(server)}",
+        )
+        embed.set_footer(text="Staff only. Linked accounts come from shared devices and Discord members: a shared PC links family too.")
         return embed
 
     async def post(self, server: str, case: dict) -> bool:
@@ -172,12 +253,14 @@ class Shame(commands.Cog):
         staff = await self.channel(settings.SHAME_STAFF_CHANNEL_ID)
         if (settings.SHAME_CHANNEL_ID and public is None) or (settings.SHAME_STAFF_CHANNEL_ID and staff is None):
             return False
+        share_id = case.get("ShareId")
+        linked = self.linked(server, case, await self.shared([share_id] if share_id else []), None)
         sent = staff_sent = None
         try:
             if public is not None:
-                sent = await public.send(embed=await self.public_embed(server, case))
+                sent = await public.send(embed=await self.public_embed(server, case, linked))
             if staff is not None:
-                staff_sent = await staff.send(embed=await self.staff_embed(server, case))
+                staff_sent = await staff.send(embed=await self.staff_embed(server, case, linked))
         except discord.HTTPException as error:
             log.warning("Could not post ban case %s from %s: %s", case["CaseId"], server, error)
             # Don't leave half a post behind: the whole case is posted again next time.
@@ -189,7 +272,8 @@ class Shame(commands.Cog):
             return False
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO shame_posts VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO shame_posts (server, case_id, channel_id, message_id, staff_channel_id, "
+                "staff_message_id, share_id, case_json, linked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     server,
                     case["CaseId"],
@@ -197,6 +281,9 @@ class Shame(commands.Cog):
                     sent and sent.id,
                     staff_sent and staff_sent.channel.id,
                     staff_sent and staff_sent.id,
+                    share_id,
+                    json.dumps(case),
+                    json.dumps(linked, sort_keys=True),
                 ),
             )
         log.info("Posted ban case %s from %s to the Hall of Shame", case["CaseId"], server)
@@ -270,7 +357,7 @@ class Shame(commands.Cog):
         after = self.cursor(key)
         fields = {"Action": "flag-feed", "Kinds": ",".join(settings.SHAME_ALERT_KINDS)}
         if after is not None:
-            fields["After"] = after
+            fields["After"] = str(after)
         try:
             reply = await api.post(BAN_PATH, fields)
         except GMError as error:
@@ -310,7 +397,7 @@ class Shame(commands.Cog):
             after = self.cursor(server)
             fields = {"Action": "shame", "Watch": ",".join(map(str, self.watched(server)))}
             if after is not None:
-                fields["After"] = after
+                fields["After"] = str(after)
             try:
                 reply = await api.post(BAN_PATH, fields)
             except GMError as error:
@@ -326,6 +413,50 @@ class Shame(commands.Cog):
                 self.set_cursor(server, int(case["CaseId"]))
             for case_id in reply.get("Lifted") or []:
                 await self.lifted(server, int(case_id))
+        await self.refresh()
+
+    async def refresh(self):
+        """Edit posts whose chain grew or shrank on any game server: sharing a
+        ban with the other servers finishes after it is posted, and a server
+        that finds more extends the case."""
+        rows = self.db.execute(
+            "SELECT server, case_id, channel_id, message_id, staff_channel_id, staff_message_id, share_id, case_json, linked "
+            "FROM shame_posts WHERE share_id IS NOT NULL AND case_json IS NOT NULL"
+        ).fetchall()
+        if not rows:
+            return
+        shared = await self.shared(sorted({row[6] for row in rows}))
+        if not shared:
+            return
+        for server, case_id, channel_id, message_id, staff_channel_id, staff_message_id, _, case_json, before in rows:
+            case = json.loads(case_json)
+            before = json.loads(before) if before else None
+            linked = self.linked(server, case, shared, before)
+            if json.dumps(linked, sort_keys=True) == json.dumps(before, sort_keys=True):
+                continue
+            try:
+                for target, message, build in (
+                    (channel_id, message_id, self.public_embed),
+                    (staff_channel_id, staff_message_id, self.staff_embed),
+                ):
+                    channel = await self.channel(target) if message else None
+                    if channel is not None:
+                        try:
+                            await channel.get_partial_message(message).edit(  # type: ignore[union-attr]
+                                embed=await build(server, case, linked)
+                            )
+                        except discord.NotFound:
+                            pass
+            except discord.HTTPException as error:
+                # Stays as it was; tried again next time.
+                log.warning("Could not update ban case %s from %s: %s", case_id, server, error)
+                continue
+            with self.db:
+                self.db.execute(
+                    "UPDATE shame_posts SET linked = ? WHERE server = ? AND case_id = ?",
+                    (json.dumps(linked, sort_keys=True), server, case_id),
+                )
+            log.info("Updated ban case %s from %s with its accounts on other game servers", case_id, server)
 
     @feed.before_loop
     async def before_feed(self):
