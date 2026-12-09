@@ -1,6 +1,7 @@
 """Game accounts for verified members, on every game server in GAME_SERVERS.
 
-Members create, link, list and delete their game accounts with /account, and
+Members create, link, list and delete their game accounts, and reset their
+passwords, with /account, and
 confirm the code SprkLauncher or the Android app shows with /account verify. Every /account
 command also works as a prefix command (e.account verify <code> is what
 SprkLauncher and the Android app tell players to type); the prefix ones that take a password, ask
@@ -145,6 +146,42 @@ class LinkModal(discord.ui.Modal, title="Link an existing game account"):
         await interaction.followup.send(
             f"Linked `{username}` on **{self.server.name}** to your Discord account.\n\n"
             + describe(self.server, data),
+            ephemeral=True,
+        )
+
+
+class PasswordModal(discord.ui.Modal, title="Reset a game account's password"):
+    password = discord.ui.TextInput(
+        label="New password", min_length=8, max_length=128, placeholder="At least 8 characters"
+    )
+    confirm = discord.ui.TextInput(label="New password again", min_length=8, max_length=128)
+
+    def __init__(self, server: Server, username: str):
+        super().__init__()
+        self.server = server
+        self.username = username
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if self.password.value != self.confirm.value:
+            await interaction.response.send_message(
+                "The two passwords don't match. Run the command again.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            await self.server.call(
+                "password",
+                DiscordId=interaction.user.id,
+                Username=self.username,
+                Password=self.password.value,
+            )
+        except GMError as error:
+            await interaction.followup.send(f"Couldn't reset the password: {error}", ephemeral=True)
+            return
+        log.info("%s (%s) reset the password of %s on %s", interaction.user, interaction.user.id, self.username, self.server.name)
+        await interaction.followup.send(
+            f"Changed the password of `{self.username}` on **{self.server.name}**. "
+            "It is signed out everywhere: sign in again with the new password.",
             ephemeral=True,
         )
 
@@ -369,6 +406,17 @@ class Accounts(commands.Cog):
             ephemeral=True,
         )
 
+    @account.command(name="reset-password", description="Set a new password for one of your game accounts")
+    @app_commands.describe(server="The game server the account is on", username="The account's username")
+    @app_commands.autocomplete(server=server_names)
+    async def reset_password(self, interaction: discord.Interaction, server: str, username: str):
+        if not await self.verified(interaction):
+            return
+        picked = await self.pick(interaction, server)
+        if picked:
+            await interaction.response.send_modal(PasswordModal(picked, username.strip().lower()))
+
+    @reset_password.autocomplete("username")
     @delete.autocomplete("username")
     async def delete_usernames(self, interaction: discord.Interaction, current: str):
         server = self.servers.get(str(getattr(interaction.namespace, "server", "")).casefold())
@@ -413,7 +461,7 @@ class Accounts(commands.Cog):
         view = OwnerButton(ctx.author, label, action, style)
         view.message = await ctx.reply(text, view=view, mention_author=False)
 
-    @commands.group(name="account", invoke_without_command=True, help="Your game accounts: account <verify|create|link|list|delete>")
+    @commands.group(name="account", invoke_without_command=True, help="Your game accounts: account <verify|create|link|list|delete|reset-password>")
     @commands.guild_only()
     async def account_prefix(self, ctx: commands.Context):
         p = ctx.clean_prefix
@@ -424,6 +472,7 @@ class Accounts(commands.Cog):
             f"`{p}account link [server]`: link a game account you already have\n"
             f"`{p}account list`: show your game accounts and free slots\n"
             f"`{p}account delete <username> [server]`: delete one of your game accounts\n"
+            f"`{p}account reset-password <username> [server]`: set a new password for one of your game accounts\n"
             f"Servers: {self.names()}. The same commands work as `/account`.",
             mention_author=False,
         )
@@ -518,6 +567,24 @@ class Accounts(commands.Cog):
             )
         await self.offer(ctx, f"Delete `{username}` on **{picked.name}**? You confirm it privately.",
                          "Delete…", confirm, discord.ButtonStyle.danger)
+
+    @account_prefix.command(name="reset-password", aliases=["password"],
+                            help="Set a new password for one of your game accounts: account reset-password <username> [server]")
+    @commands.guild_only()
+    async def reset_password_prefix(self, ctx: commands.Context, username: str = "", *, server: str = ""):
+        if not await self.prefix_member(ctx):
+            return
+        if not username.strip():
+            await ctx.reply(f"Type `{ctx.clean_prefix}account reset-password <username> [server]`.", mention_author=False)
+            return
+        picked = await self.prefix_server(ctx, server)
+        if not picked:
+            return
+        username = username.strip().lower()
+        async def open_form(interaction: discord.Interaction):
+            await interaction.response.send_modal(PasswordModal(picked, username))
+        await self.offer(ctx, f"Set a new password for `{username}` on **{picked.name}**. The form is private.",
+                         "Reset password", open_form)
 
     # Moderator commands
 
