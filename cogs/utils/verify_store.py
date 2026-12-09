@@ -76,6 +76,15 @@ class VerifyStore:
         )
         return [dict(row) for row in rows]
 
+    def finished_attempts(self, since=0) -> list[dict]:
+        """Tests passed or failed since a time, oldest first; restarts and blocks don't count."""
+        rows = self.db.execute(
+            "SELECT user_id, started_at, result, english_total, typed_total, rules_total FROM verify_attempts"
+            " WHERE result IN ('passed', 'failed') AND started_at >= ? ORDER BY started_at, id",
+            (since,),
+        )
+        return [dict(row) for row in rows]
+
     def start_attempt(self, user_id, now) -> int:
         with self.db:
             cursor = self.db.execute(
