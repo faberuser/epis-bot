@@ -20,17 +20,12 @@ class Announcement:
     embed: discord.Embed
     attachment: bytes | None = None
     filename: str = "changelog.txt"
-    data: object = None  # Source item, for feeds that combine pending posts.
-    image: Path | None = None  # Local file shown as the embed image.
+    data: object = None  # Source item, for feeds that combine or track posts.
 
     def files(self):
-        files = []
-        if self.attachment is not None:
-            files.append(discord.File(BytesIO(self.attachment), filename=self.filename))
-        if self.image is not None:
-            files.append(discord.File(self.image, filename=self.image.name))
-            self.embed.set_image(url=f"attachment://{self.image.name}")
-        return files
+        if self.attachment is None:
+            return []
+        return [discord.File(BytesIO(self.attachment), filename=self.filename)]
 
 
 def read_state(path):
@@ -84,6 +79,9 @@ class AnnouncementFeed(commands.Cog):
         """Return (source ids, message) pairs; override to combine posts."""
         return [([post.id], post) for post in pending]
 
+    async def delivered(self, channel_id, post, message):
+        """Called after a post is sent; override to follow up on the message."""
+
     @tasks.loop(minutes=5)
     async def poll(self):
         try:
@@ -121,7 +119,7 @@ class AnnouncementFeed(commands.Cog):
                     if channel is None:
                         channel = await self.client.fetch_channel(int(channel_id))
                     for post_ids, post in self.group_pending(pending):
-                        await channel.send(
+                        message = await channel.send(
                             embed=post.embed,
                             files=post.files(),
                             allowed_mentions=discord.AllowedMentions.none(),
@@ -130,6 +128,7 @@ class AnnouncementFeed(commands.Cog):
                             -500:
                         ]
                         write_state(self.state_path, self.seen)
+                        await self.delivered(channel_id, post, message)
                 except discord.NotFound:
                     self.channels[channel_id] = False
                     write_state(self.channel_path, self.channels)
