@@ -48,6 +48,36 @@ FAIL_COLOUR = discord.Colour.red()
 rng = secrets.SystemRandom()
 
 
+def percent(part: int, whole: int) -> str:
+    return f"{part * 100 / whole:.0f}%" if whole else "n/a"
+
+
+def pass_rates(attempts: list[dict], since: int = 0) -> dict:
+    """Pass rates from finished tests (oldest first, from every time) started at or after since."""
+    first: dict[int, dict] = {}
+    for attempt in attempts:
+        first.setdefault(attempt["user_id"], attempt)
+    shown = [a for a in attempts if a["started_at"] >= since]
+    passed = [a for a in shown if a["result"] == "passed"]
+    firsts = [a for a in first.values() if a["started_at"] >= since]
+    failed_in = {section: 0 for section in SECTIONS}
+    for attempt in shown:
+        if attempt["result"] == "failed":
+            # A test stops at the first part failed, so that is the last part it reached.
+            reached = [section for section in SECTIONS if attempt.get(f"{section}_total") is not None]
+            if reached:
+                failed_in[reached[-1]] += 1
+    return {
+        "tests": len(shown),
+        "passed": len(passed),
+        "members": len({a["user_id"] for a in shown}),
+        "members_passed": len({a["user_id"] for a in passed}),
+        "firsts": len(firsts),
+        "firsts_passed": sum(1 for a in firsts if a["result"] == "passed"),
+        "failed_in": failed_in,
+    }
+
+
 def passes(score, total, percent) -> bool:
     return total == 0 or score * 100 >= percent * total
 
@@ -689,6 +719,11 @@ class Verification(commands.Cog):
         embed.add_field(
             name="Timed out", value=str(sum(not r["answered"] for r in session.results))
         )
+        rates = pass_rates(self.store.finished_attempts())
+        embed.add_field(
+            name="Pass rate so far",
+            value=f"{rates['passed']}/{rates['tests']} tests ({percent(rates['passed'], rates['tests'])})",
+        )
         if passed and not granted:
             embed.add_field(
                 name="Role not given",
@@ -731,6 +766,7 @@ class Verification(commands.Cog):
             "Verification commands:\n"
             f"`{prefix}verify panel [channel]` — post the Start button\n"
             f"`{prefix}verify status <user>` — passes, failures, cooldown and recent attempts\n"
+            f"`{prefix}verify stats [days]` — pass rates of all tests, or of the last few days\n"
             f"`{prefix}verify pass <member>` — verify a member without the test\n"
             f"`{prefix}verify grant-existing [confirm]` — verify everyone already in the server\n"
             f"`{prefix}verify revoke <member>` — remove a pass and the role and suspend their game accounts; they can test again\n"
@@ -794,6 +830,48 @@ class Verification(commands.Cog):
         if lines:
             embed.add_field(name="Recent attempts", value="\n".join(lines), inline=False)
         await ctx.send(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    @verify.command(name="stats", description="Show verification pass rates, of all time or the last few days")
+    async def stats(self, ctx, days: int = 0):
+        since = int(time.time()) - days * 86400 if days > 0 else 0
+        rates = pass_rates(self.store.finished_attempts(), since)
+        period = f"the last {days} day{'s' if days != 1 else ''}" if days > 0 else "all time"
+        embed = discord.Embed(title=f"Verification pass rates · {period}", colour=settings.EMBED_COLOR)
+        if not rates["tests"]:
+            embed.description = "No tests finished in that time." if days > 0 else "No finished tests yet."
+            await ctx.send(embed=embed, ephemeral=True)
+            return
+        embed.add_field(
+            name="Tests", value=f"{rates['passed']}/{rates['tests']} passed ({percent(rates['passed'], rates['tests'])})"
+        )
+        embed.add_field(
+            name="Members",
+            value=f"{rates['members_passed']}/{rates['members']} passed "
+            f"({percent(rates['members_passed'], rates['members'])})",
+        )
+        embed.add_field(
+            name="First try",
+            value=(
+                f"{rates['firsts_passed']}/{rates['firsts']} passed ({percent(rates['firsts_passed'], rates['firsts'])})"
+                if rates["firsts"]
+                else "No first tries in that time"
+            ),
+        )
+        failed = rates["tests"] - rates["passed"]
+        if failed:
+            embed.add_field(
+                name="Failed tests, by the part failed",
+                value="\n".join(
+                    f"{SECTION_NAMES[section]}: {count} ({percent(count, failed)})"
+                    for section, count in rates["failed_in"].items()
+                    if count
+                ),
+                inline=False,
+            )
+        embed.set_footer(
+            text="Finished tests only: tests cut short by a restart and members passed by a moderator aren't counted."
+        )
+        await ctx.send(embed=embed, ephemeral=True)
 
     @verify.command(name="pass", description="Verify a member without the test")
     async def approve(self, ctx, member: discord.Member):
