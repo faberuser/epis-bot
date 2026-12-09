@@ -34,7 +34,7 @@ from ..utils.verify_bank import (
     load_bank,
 )
 from ..utils.verify_image import plain as plain_text
-from ..utils.verify_image import render
+from ..utils.verify_image import render, render_window
 from ..utils.verify_store import VerifyStore
 
 log = logging.getLogger(__name__)
@@ -78,6 +78,7 @@ class Session:
     answered: bool = True  # the question on screen has its answer (or none is shown)
     message: discord.Message | None = None  # the question on screen
     prompt: str = ""  # the question's text once answered, without the countdown
+    picture: str = ""  # the question picture's file name, if it has one
     view: discord.ui.View | None = None
     timer: asyncio.Task | None = None
     results: list[dict] = field(default_factory=list)
@@ -427,19 +428,27 @@ class Verification(commands.Cog):
 
     async def picture(self, drawn: Drawn) -> discord.File | None:
         """The question drawn as a picture, or None to show it as text."""
-        if not settings.VERIFY_QUESTION_IMAGES:
+        style = settings.VERIFY_QUESTION_IMAGES
+        if not style:
             return None
         try:
-            png = await asyncio.to_thread(render, drawn.question.text, drawn.choices, LETTERS)
+            if style == "window":
+                data = await asyncio.to_thread(render_window, drawn.question.text, drawn.choices, LETTERS)
+                name = "question.gif"
+            else:
+                data = await asyncio.to_thread(render, drawn.question.text, drawn.choices, LETTERS)
+                name = "question.png"
         except Exception:
             log.exception("Could not draw verification question %s; showing it as text.", drawn.question.id)
             return None
-        return discord.File(io.BytesIO(png), filename="question.png")
+        return discord.File(io.BytesIO(data), filename=name)
+
 
     async def show(self, session: Session):
         drawn = session.current
         # Drawn before the timer starts, so the time it takes isn't the member's.
         picture = await self.picture(drawn)
+        session.picture = (picture.filename or "") if picture is not None else ""
         session.asked += 1
         view = None if drawn.question.typed else QuestionView(self, session, drawn)
         session.view = view
@@ -451,6 +460,11 @@ class Verification(commands.Cog):
         else:
             how = "\n".join(f"**{LETTERS[i]}.** {choice}" for i, choice in enumerate(drawn.choices))
         question = "" if picture is not None else f"{drawn.question.text}\n\n"
+        if session.picture.endswith(".gif"):
+            question = (
+                "The question plays a few words at a time and then repeats. "
+                "If the picture isn't moving, hover over or tap it.\n\n"
+            )
         # A text-only multiple-choice question keeps its choices listed once answered.
         session.prompt = question + (f"{how}\n\n" if picture is None and drawn.choices else "")
         embed = discord.Embed(
@@ -460,7 +474,7 @@ class Verification(commands.Cog):
             colour=settings.EMBED_COLOR,
         )
         if picture is not None:
-            embed.set_image(url="attachment://question.png")
+            embed.set_image(url=f"attachment://{session.picture}")
         if drawn.question.source:
             embed.set_footer(text=drawn.question.source)
         fields = {"embed": embed, "files": [picture] if picture is not None else []}
@@ -548,7 +562,7 @@ class Verification(commands.Cog):
             if shown.image.url:
                 # The sent embed holds the picture's CDN link; pointing it back at the
                 # attachment keeps the picture inside the embed instead of beside it.
-                shown.set_image(url="attachment://question.png")
+                shown.set_image(url=f"attachment://{session.picture}")
             closed["embed"] = shown
         try:
             if interaction is not None:

@@ -14,7 +14,8 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss, `gm guild-reset <guild> [all|raid|conquest]` to restore a guild's Guild Raid/Conquest bosses to full HP, and `gm guild-ticket <raid|conquest> <amount> <account ID | username | guild:<name or ID>>` to add Guild Raid tickets or Conquest keys to a player or every member of a guild, and `gm shakmeh-ticket <amount> <target>` / `gm eclipse-ticket <amount> <target>` for Devourer Shakmeh tickets and Eclipse keys (same targets; may go past the normal cap).
 - New-member verification: a timed English test, typed reading questions and a rules/install quiz before members see the server.
 - Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`, or the same commands as `e.account <verify|create|link|list|delete>`. The prefix commands that take a password, ask for confirmation or show accounts answer with a button only that member can press, which opens the same private form or reply.
-- `/say` for members with Manage Server: post as the bot, with Discord markdown, typed in a form or from an attached `.md`/`.txt` file (longer text is split into several messages). Pings are off unless `allow_mentions` is on. `/say-edit <message link>` edits a message the bot posted. `e.say [#channel] <text>` (or with a file attached) does the same from a normal message, which keeps markdown and line breaks as typed; it never pings.
+- `e.say [#channel] <text>` for members with Manage Server: post as the bot, with Discord markdown and line breaks kept as typed, or from an attached `.md`/`.txt` file (longer text is split into several messages). `e.say-edit <message link> <new text>` (or with a file attached) edits a message the bot posted. Neither ever pings.
+- `e.clear-invites` for members with Manage Server: delete every invite link of the server after confirming with a button. The bot needs Manage Server too; the vanity URL is left alone.
 
 ## Installations
 
@@ -65,7 +66,7 @@ All settings come from environment variables. For local development, `settings.p
 | `VERIFY_TYPED_PASS`      | Pass mark for the typed-answer part, in percent; defaults to `60`. |
 | `VERIFY_TYPED_QUESTIONS` | Typed-answer questions per test, drawn at random; defaults to `10`, and `0` asks all of them. The part is skipped when the bank has no `typed` list. |
 | `VERIFY_TYPED_SECONDS`   | Time for each typed-answer question, at least `15`; defaults to `60`. |
-| `VERIFY_QUESTION_IMAGES` | `1` (default) shows each question as a picture with light noise, so it can't be copied as text into a chatbot; `0` shows plain text. |
+| `VERIFY_QUESTION_IMAGES` | `1` (default) shows each question as a picture with light noise and slightly uneven letters, so it can't be copied as text and text-recognition tools misread it; `window` shows it as an animated GIF that plays the question a few words at a time, so a screenshot catches only a few words; its first frame has no words, so Copy Image, and chatbots given the GIF, get no question; `0` shows plain text. |
 | `VERIFY_THREAD_KEEP_MINUTES` | Minutes a finished test's private thread stays, so the member can read the result; defaults to `10`. |
 | `VERIFY_MIN_ACCOUNT_AGE_DAYS` | Minimum Discord account age before testing; defaults to `30`.                                                                                                     |
 | `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |

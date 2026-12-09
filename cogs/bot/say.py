@@ -1,16 +1,16 @@
-"""/say: post a message as the bot, written like a normal Discord message.
+"""say: post a message as the bot, written like a normal Discord message.
 
-Slash command options lose line breaks, so the text comes from a form with a
-multi-line box (up to 4000 characters) or from an attached .md/.txt file.
-Longer text is sent as several messages, split between lines. Only members
-with Manage Server may use it, and only in channels they can post in.
+The text is taken as typed after the command, keeping markdown and line
+breaks, or from an attached .md/.txt file. Longer text is sent as several
+messages, split between lines. say-edit replaces the text of a message the
+bot posted. Only members with Manage Server may use them, and only in
+channels they can post in. Neither ever pings.
 """
 
 import logging
 import re
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 log = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ def mentions(allow: bool) -> discord.AllowedMentions:
     return discord.AllowedMentions.all() if allow else discord.AllowedMentions.none()
 
 
-# Channels /say can post in and edit messages of.
+# Channels say can post in and edit messages of.
 POSTABLE = (discord.TextChannel, discord.Thread, discord.VoiceChannel)
 
 
@@ -84,108 +84,34 @@ async def post(channel, text: str, allow_mentions: bool) -> discord.Message | No
     return first
 
 
-class SayModal(discord.ui.Modal, title="Post as the bot"):
-    text = discord.ui.TextInput(
-        label="Message (Discord markdown works)",
-        style=discord.TextStyle.paragraph,
-        max_length=4000,
-        placeholder="**Bold**, *italic*, # Headings, - lists, ```code```, links, emoji…",
-    )
-
-    def __init__(self, channel, allow_mentions: bool):
-        super().__init__()
-        self.channel = channel
-        self.allow_mentions = allow_mentions
-
-    async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            message = await post(self.channel, self.text.value, self.allow_mentions)
-        except discord.HTTPException as error:
-            await interaction.followup.send(f"Couldn't post it: {error.text or error}", ephemeral=True)
-            return
-        if message is None:
-            await interaction.followup.send("There was nothing to post: the message was blank.", ephemeral=True)
-            return
-        log.info("%s (%s) posted with /say in #%s", interaction.user, interaction.user.id, self.channel)
-        await interaction.followup.send(f"Posted: {message.jump_url}", ephemeral=True)
+async def read_text(ctx: commands.Context, text: str) -> str | None:
+    """The typed text, or else the attached file's; None after replying why
+    an attached file can't be used."""
+    attachment = ctx.message.attachments[0] if ctx.message.attachments else None
+    if attachment is None or text.strip():
+        return text
+    if attachment.size > MAX_FILE_BYTES:
+        await ctx.reply("That file is too big (100 KB at most).", mention_author=False)
+        return None
+    try:
+        return (await attachment.read()).decode("utf-8-sig").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        await ctx.reply("That file isn't plain text (UTF-8). Use a .md or .txt file.", mention_author=False)
+        return None
 
 
-class EditModal(discord.ui.Modal, title="Edit the bot's message"):
-    text = discord.ui.TextInput(label="Message", style=discord.TextStyle.paragraph, max_length=LIMIT)
-
-    def __init__(self, message: discord.Message, allow_mentions: bool):
-        super().__init__()
-        self.message = message
-        self.allow_mentions = allow_mentions
-        self.text.default = message.content
-
-    async def on_submit(self, interaction: discord.Interaction):
-        try:
-            await self.message.edit(content=self.text.value, allowed_mentions=mentions(self.allow_mentions))
-        except discord.HTTPException as error:
-            await interaction.response.send_message(f"Couldn't edit it: {error.text or error}", ephemeral=True)
-            return
-        log.info("%s (%s) edited %s with /say-edit", interaction.user, interaction.user.id, self.message.jump_url)
-        await interaction.response.send_message(f"Edited: {self.message.jump_url}", ephemeral=True)
+def typed_text(ctx: commands.Context) -> str:
+    """Everything after the command name, exactly as typed."""
+    return ctx.message.content[len(ctx.prefix or "") + len(ctx.invoked_with or ""):]
 
 
 class Say(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="say", description="Post a message as the bot (Discord markdown works)")
-    @app_commands.describe(
-        channel="Where to post it (default: this channel)",
-        file="A .md or .txt file to post instead of typing it in the form",
-        allow_mentions="Let @everyone, @here, role and user mentions ping (default: no pings)",
-    )
-    @app_commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
-    async def say(
-        self,
-        interaction: discord.Interaction,
-        channel: discord.TextChannel | discord.Thread | None = None,
-        file: discord.Attachment | None = None,
-        allow_mentions: bool = False,
-    ):
-        target = channel or interaction.channel
-        problem = can_post(interaction.user, target)
-        if problem:
-            await interaction.response.send_message(problem, ephemeral=True)
-            return
-        if file is None:
-            await interaction.response.send_modal(SayModal(target, allow_mentions))
-            return
-        if file.size > MAX_FILE_BYTES:
-            await interaction.response.send_message("That file is too big (100 KB at most).", ephemeral=True)
-            return
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            text = (await file.read()).decode("utf-8-sig")
-        except UnicodeDecodeError:
-            await interaction.followup.send("That file isn't plain text (UTF-8). Use a .md or .txt file.", ephemeral=True)
-            return
-        if not text.strip():
-            await interaction.followup.send("That file is empty.", ephemeral=True)
-            return
-        try:
-            message = await post(target, text.replace("\r\n", "\n"), allow_mentions)
-        except discord.HTTPException as error:
-            await interaction.followup.send(f"Couldn't post it: {error.text or error}", ephemeral=True)
-            return
-        if message is None:
-            await interaction.followup.send("That file has only blank lines.", ephemeral=True)
-            return
-        parts = len(split_message(text.replace("\r\n", "\n")))
-        log.info("%s (%s) posted %s with /say in #%s", interaction.user, interaction.user.id, file.filename, target)
-        await interaction.followup.send(
-            f"Posted{f' as {parts} messages' if parts > 1 else ''}: {message.jump_url}", ephemeral=True
-        )
-
     @commands.command(name="say", help="Post the rest of your message as the bot: say [#channel] <text or attached file>")
     @commands.guild_only()
-    async def say_prefix(self, ctx: commands.Context):
+    async def say(self, ctx: commands.Context):
         """A normal message keeps its markdown and line breaks, so the text is
         taken as typed: everything after the command, or an attached file."""
         if ctx.guild is None or not isinstance(ctx.author, discord.Member):
@@ -193,28 +119,20 @@ class Say(commands.Cog):
         if not ctx.author.guild_permissions.manage_guild:
             await ctx.reply("You need the Manage Server permission.", mention_author=False)
             return
-        text = ctx.message.content[len(ctx.prefix or "") + len(ctx.invoked_with or ""):]
+        text = typed_text(ctx)
         target = ctx.channel
         # An optional channel mention first: say #announcements ...
         match = re.match(r"\s*<#(\d+)>", text)
         if match:
             target = ctx.guild.get_channel_or_thread(int(match.group(1)))
             text = text[match.end():]
-        text = text.strip("\n").lstrip(" ")
-        attachment = ctx.message.attachments[0] if ctx.message.attachments else None
-        if attachment is not None and not text:
-            if attachment.size > MAX_FILE_BYTES:
-                await ctx.reply("That file is too big (100 KB at most).", mention_author=False)
-                return
-            try:
-                text = (await attachment.read()).decode("utf-8-sig").replace("\r\n", "\n")
-            except UnicodeDecodeError:
-                await ctx.reply("That file isn't plain text (UTF-8). Use a .md or .txt file.", mention_author=False)
-                return
+        text = await read_text(ctx, text.strip("\n").lstrip(" "))
+        if text is None:
+            return
         if not text.strip():
             await ctx.reply(
                 f"Write the message after the command, e.g. `{ctx.clean_prefix}say #news **Hello**`, "
-                "or attach a .md/.txt file. Pings are off; use `/say` with `allow_mentions` to ping.",
+                "or attach a .md/.txt file. Pings are off.",
                 mention_author=False,
             )
             return
@@ -239,32 +157,60 @@ class Say(commands.Cog):
         else:
             await ctx.reply(f"Posted: {message.jump_url}", mention_author=False)
 
-    @app_commands.command(name="say-edit", description="Edit a message the bot posted")
-    @app_commands.describe(
-        message_link="The message's link (right-click it → Copy Message Link)",
-        allow_mentions="Let mentions in the new text ping (default: no pings)",
+    @commands.command(
+        name="say-edit",
+        aliases=["sayedit"],
+        help="Replace the text of a message the bot posted: say-edit <message link> <new text or attached file>",
     )
-    @app_commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
-    async def say_edit(self, interaction: discord.Interaction, message_link: str, allow_mentions: bool = False):
-        match = MESSAGE_LINK.search(message_link)
-        if interaction.guild is None or not match or int(match.group(1)) != interaction.guild_id:
-            await interaction.response.send_message("That isn't a link to a message in this server.", ephemeral=True)
+    @commands.guild_only()
+    async def say_edit(self, ctx: commands.Context):
+        if ctx.guild is None or not isinstance(ctx.author, discord.Member):
             return
-        channel = interaction.guild.get_channel_or_thread(int(match.group(2)))
-        problem = can_post(interaction.user, channel)
+        if not ctx.author.guild_permissions.manage_guild:
+            await ctx.reply("You need the Manage Server permission.", mention_author=False)
+            return
+        usage = (
+            f"Give the message's link (right-click it → Copy Message Link), then the new text: "
+            f"`{ctx.clean_prefix}say-edit <link> **New text**`, or attach a .md/.txt file."
+        )
+        rest = typed_text(ctx)
+        link = re.match(r"\s*<?(\S+)>?", rest)
+        match = MESSAGE_LINK.search(link.group(1)) if link else None
+        if link is None or match is None:
+            await ctx.reply(usage, mention_author=False)
+            return
+        if int(match.group(1)) != ctx.guild.id:
+            await ctx.reply("That isn't a link to a message in this server.", mention_author=False)
+            return
+        text = await read_text(ctx, rest[link.end():].strip("\n").lstrip(" "))
+        if text is None:
+            return
+        if not text.strip():
+            await ctx.reply(usage, mention_author=False)
+            return
+        if len(text) > LIMIT:
+            await ctx.reply(f"The new text is too long ({len(text)} characters, {LIMIT} at most).", mention_author=False)
+            return
+        channel = ctx.guild.get_channel_or_thread(int(match.group(2)))
+        problem = can_post(ctx.author, channel)
         if problem or not isinstance(channel, POSTABLE):
-            await interaction.response.send_message(problem or "Pick a text channel or thread.", ephemeral=True)
+            await ctx.reply(problem or "Pick a text channel or thread.", mention_author=False)
             return
         try:
             message = await channel.fetch_message(int(match.group(3)))
         except discord.HTTPException:
-            await interaction.response.send_message("I can't find that message.", ephemeral=True)
+            await ctx.reply("I can't find that message.", mention_author=False)
             return
         if self.bot.user is None or message.author.id != self.bot.user.id:
-            await interaction.response.send_message("I can only edit my own messages.", ephemeral=True)
+            await ctx.reply("I can only edit my own messages.", mention_author=False)
             return
-        await interaction.response.send_modal(EditModal(message, allow_mentions))
+        try:
+            await message.edit(content=text, allowed_mentions=mentions(False))
+        except discord.HTTPException as error:
+            await ctx.reply(f"Couldn't edit it: {error.text or error}", mention_author=False)
+            return
+        log.info("%s (%s) edited %s with %ssay-edit", ctx.author, ctx.author.id, message.jump_url, ctx.prefix)
+        await ctx.reply(f"Edited: {message.jump_url}", mention_author=False)
 
 
 async def setup(bot):
