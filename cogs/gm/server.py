@@ -6,6 +6,7 @@ To add one: write a `@gm.command(...)` method that calls `self.request(...)`.
 """
 
 import logging
+import re
 from typing import Literal
 
 import discord
@@ -71,6 +72,9 @@ class GM(commands.Cog):
             "GM commands:\n"
             f"`{prefix}gm world-boss [boss] [hours]` — show or force the World Boss "
             "(protianus, mountain, xanadus, an index, or auto)\n"
+            f"`{prefix}gm conquest [battle|apply|auto] [guild] [<n>h]` — show the Guild Conquest "
+            "session, open its battle now, reopen registration (for n hours, default 1h), or return "
+            "to the weekly calendar; a guild (name or ID) given is also registered for the session\n"
             f"`{prefix}gm guild-reset <guild> [all|raid|conquest]` — restore a guild's "
             "Guild Raid and/or Guild Conquest bosses to full HP (guild name or ID)\n"
             f"`{prefix}gm guild-ticket <raid|conquest> <amount> <account ID | username | guild:<name or ID>>` — "
@@ -125,6 +129,54 @@ class GM(commands.Cog):
             name="Rotation this week", value=world_boss_name(result.get("Rotation"))
         )
         embed.set_footer(text="Players see a change the next time they open the World Boss.")
+        await ctx.send(embed=embed)
+
+    @gm.command(
+        name="conquest",
+        aliases=["gc"],
+        description="Show Guild Conquest, open its battle now, reopen registration, or follow the calendar",
+    )
+    async def conquest(self, ctx, phase: Literal["battle", "apply", "auto"] | None = None, *args: str):
+        # Hours are written like `2h`, so a numeric guild ID is never read as hours.
+        hours = [a for a in args if re.fullmatch(r"\d+h", a, re.IGNORECASE)]
+        guild = " ".join(a for a in args if a not in hours).strip()
+        if len(hours) > 1 or (hours and not 1 <= int(hours[0][:-1]) <= 168):
+            await ctx.send("Give hours once, as 1h to 168h.", ephemeral=True)
+            return
+        fields = {}
+        if phase is not None:
+            fields = {"Phase": phase.capitalize(), "Hours": int(hours[0][:-1]) if hours else 1}
+        if guild:
+            fields.update(guild_fields(guild))
+        result = await self.request(ctx, "/cheat/conquest", fields)
+        if result is None:
+            return
+        embed = discord.Embed(
+            title=f"Guild Conquest session {result.get('SessionIndex')}"
+            + ("" if phase is None else " updated"),
+            colour=settings.EMBED_COLOR,
+        )
+        embed.add_field(name="Phase", value=result.get("State"))
+        embed.add_field(
+            name="Source",
+            value="GM override (this session only)" if result.get("Forced") else "Weekly calendar",
+        )
+        embed.add_field(
+            name="Times (UTC)",
+            value=f"Registration ends {result.get('ApplyEndTime')}\n"
+            f"Battle {result.get('BattleStartedTime')} → {result.get('BattleEndTime')}",
+            inline=False,
+        )
+        if result.get("Guild"):
+            info = result["Guild"]
+            embed.add_field(
+                name="Registered",
+                value=f"{guild_label(info)}, group {info.get('GroupIndex')}",
+                inline=False,
+            )
+        embed.set_footer(
+            text="Only registered guilds can fight. Players see the change when they reopen Guild Conquest."
+        )
         await ctx.send(embed=embed)
 
     @gm.command(
