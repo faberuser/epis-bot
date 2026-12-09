@@ -45,7 +45,7 @@ All settings come from environment variables. For local development, `settings.p
 | `GITHUB_BRANCH`          | Exact branch name, e.g. `development`. Blank disables tracking.                                                                                                        |
 | `GITHUB_DEPLOY_BRANCH`   | Branch to watch for merged PR deployments, defaults to `main`. Blank disables deployment alerts.                                                                       |
 | `GITHUB_DEPLOY_WORKFLOW` | Deployment workflow filename, defaults to `build-and-deploy.yml`. Blank disables deployment alerts.                                                                    |
-| `GITHUB_TOKEN`           | Optional for public repositories; recommended for frequent polling. A fine-grained token needs Contents read and Actions read access.                                  |
+| `GITHUB_TOKEN`           | Optional for public repositories; recommended for frequent polling (with a token, merges are checked every minute and live deploy progress every 15 s; without one, both every 5 minutes). A fine-grained token needs Contents read and Actions read access. |
 | `KR_DEFAULT_VERSION`     | Default game dataset, `sprk`. Override per command with the slash `version` option or prefix `--version <name>` or `-V <name>`.                                      |
 | `KR_LANGUAGE`            | Default game-data language, `en`, for users without a saved preference.                                                                                                |
 | `KRE_GUILD_ID`           | Guide source server ID, as an integer. Defaults to `0` (disabled).                                                                                                     |
