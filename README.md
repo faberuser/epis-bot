@@ -66,7 +66,7 @@ All settings come from environment variables. For local development, `settings.p
 | `VERIFY_TYPED_PASS`      | Pass mark for the typed-answer part, in percent; defaults to `60`. |
 | `VERIFY_TYPED_QUESTIONS` | Typed-answer questions per test, drawn at random; defaults to `10`, and `0` asks all of them. The part is skipped when the bank has no `typed` list. |
 | `VERIFY_TYPED_SECONDS`   | Time for each typed-answer question, at least `15`; defaults to `60`. |
-| `VERIFY_QUESTION_IMAGES` | `1` (default) shows each question as a picture with light noise, so it can't be copied as text into a chatbot; `0` shows plain text. |
+| `VERIFY_QUESTION_IMAGES` | `1` (default) shows each question as a picture with light noise and slightly uneven letters, so it can't be copied as text and text-recognition tools misread it; `window` shows it as an animated GIF that plays the question a few words at a time, so a screenshot catches only a few words; its first frame has no words, so Copy Image, and chatbots given the GIF, get no question; `0` shows plain text. |
 | `VERIFY_THREAD_KEEP_MINUTES` | Minutes a finished test's private thread stays, so the member can read the result; defaults to `10`. |
 | `VERIFY_MIN_ACCOUNT_AGE_DAYS` | Minimum Discord account age before testing; defaults to `30`.                                                                                                     |
 | `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
