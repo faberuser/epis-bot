@@ -44,6 +44,8 @@ DATABASE = settings.VERIFY_QUESTIONS_PATH.parent / "state.sqlite3"
 GRACE_SECONDS = 2  # allowance for network delay on each question's timer
 INTRO_SECONDS = 600  # how long the Begin button waits
 SECTION_NAMES = {"english": "English", "rules": "Rules and install guide", "typed": "Written answers"}
+# Clearer names for moderators, in `verify stats`.
+STATS_NAMES = SECTION_NAMES | {"english": "English multiple choices", "typed": "English written answers"}
 PASS_COLOUR = discord.Colour.green()
 FAIL_COLOUR = discord.Colour.red()
 rng = secrets.SystemRandom()
@@ -838,7 +840,7 @@ class Verification(commands.Cog):
     async def stats_chart(self, attempts: list[dict], rates: dict, since: int, now: int) -> discord.File | None:
         """The stats drawn as a chart, or None to show only the numbers."""
         rows = [("Passed", rates["passed"], True)]
-        rows += [(f"Failed: {SECTION_NAMES[s]}", count, False) for s, count in rates["failed_in"].items()]
+        rows += [(f"Failed: {STATS_NAMES[s]}", count, False) for s, count in rates["failed_in"].items()]
         # No empty columns for the time before the first test ever taken.
         start = max(since, attempts[0]["started_at"])
         shown = [a for a in attempts if a["started_at"] >= since]
@@ -882,7 +884,7 @@ class Verification(commands.Cog):
             embed.add_field(
                 name="Failed tests, by the part failed",
                 value="\n".join(
-                    f"{SECTION_NAMES[section]}: {count} ({percent(count, failed)})"
+                    f"{STATS_NAMES[section]}: {count} ({percent(count, failed)})"
                     for section, count in rates["failed_in"].items()
                     if count
                 ),
