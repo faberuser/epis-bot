@@ -33,6 +33,7 @@ from ..utils.verify_bank import (
     draw,
     load_bank,
 )
+from ..utils.verify_chart import render_stats, time_buckets
 from ..utils.verify_image import plain as plain_text
 from ..utils.verify_image import render, render_window
 from ..utils.verify_store import VerifyStore
@@ -60,7 +61,10 @@ def pass_rates(attempts: list[dict], since: int = 0) -> dict:
     shown = [a for a in attempts if a["started_at"] >= since]
     passed = [a for a in shown if a["result"] == "passed"]
     firsts = [a for a in first.values() if a["started_at"] >= since]
-    failed_in = {section: 0 for section in SECTIONS}
+    # Only the parts these tests had: a bank may leave one out.
+    failed_in = {
+        section: 0 for section in SECTIONS if any(a.get(f"{section}_total") is not None for a in shown)
+    }
     for attempt in shown:
         if attempt["result"] == "failed":
             # A test stops at the first part failed, so that is the last part it reached.
@@ -766,7 +770,7 @@ class Verification(commands.Cog):
             "Verification commands:\n"
             f"`{prefix}verify panel [channel]` — post the Start button\n"
             f"`{prefix}verify status <user>` — passes, failures, cooldown and recent attempts\n"
-            f"`{prefix}verify stats [days]` — pass rates of all tests, or of the last few days\n"
+            f"`{prefix}verify stats [days]` — pass rates and a chart of all tests, or of the last few days\n"
             f"`{prefix}verify pass <member>` — verify a member without the test\n"
             f"`{prefix}verify grant-existing [confirm]` — verify everyone already in the server\n"
             f"`{prefix}verify revoke <member>` — remove a pass and the role and suspend their game accounts; they can test again\n"
@@ -831,10 +835,26 @@ class Verification(commands.Cog):
             embed.add_field(name="Recent attempts", value="\n".join(lines), inline=False)
         await ctx.send(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
+    async def stats_chart(self, attempts: list[dict], rates: dict, since: int, now: int) -> discord.File | None:
+        """The stats drawn as a chart, or None to show only the numbers."""
+        rows = [("Passed", rates["passed"], True)]
+        rows += [(f"Failed: {SECTION_NAMES[s]}", count, False) for s, count in rates["failed_in"].items()]
+        # No empty columns for the time before the first test ever taken.
+        start = max(since, attempts[0]["started_at"])
+        shown = [a for a in attempts if a["started_at"] >= since]
+        try:
+            data = await asyncio.to_thread(render_stats, rows, *time_buckets(shown, start, now))
+        except Exception:
+            log.exception("Could not draw the verification stats chart; showing only the numbers.")
+            return None
+        return discord.File(io.BytesIO(data), filename="verification-stats.png")
+
     @verify.command(name="stats", description="Show verification pass rates, of all time or the last few days")
     async def stats(self, ctx, days: int = 0):
-        since = int(time.time()) - days * 86400 if days > 0 else 0
-        rates = pass_rates(self.store.finished_attempts(), since)
+        now = int(time.time())
+        since = now - days * 86400 if days > 0 else 0
+        attempts = self.store.finished_attempts()
+        rates = pass_rates(attempts, since)
         period = f"the last {days} day{'s' if days != 1 else ''}" if days > 0 else "all time"
         embed = discord.Embed(title=f"Verification pass rates · {period}", colour=settings.EMBED_COLOR)
         if not rates["tests"]:
@@ -871,7 +891,12 @@ class Verification(commands.Cog):
         embed.set_footer(
             text="Finished tests only: tests cut short by a restart and members passed by a moderator aren't counted."
         )
-        await ctx.send(embed=embed, ephemeral=True)
+        fields = {}
+        chart = await self.stats_chart(attempts, rates, since, now)
+        if chart is not None:
+            embed.set_image(url=f"attachment://{chart.filename}")
+            fields["file"] = chart
+        await ctx.send(embed=embed, ephemeral=True, **fields)
 
     @verify.command(name="pass", description="Verify a member without the test")
     async def approve(self, ctx, member: discord.Member):

@@ -105,7 +105,7 @@ Then run `verify reload` in the server; no restart is needed. If the file is inv
 
 ### Moderator commands
 
-Members with Manage Roles in the verification server can use `verify panel`, `verify status <user>`, `verify stats [days]` (pass rates of all finished tests, or of the last few days), `verify pass <member>`, `verify revoke <member>`, `verify reset <user>` (clear failures, cooldown and block), `verify block <user>` and `verify reload`. Records are kept in `data/verify/state.sqlite3`.
+Members with Manage Roles in the verification server can use `verify panel`, `verify status <user>`, `verify stats [days]` (pass rates of all finished tests, or of the last few days, with a chart of which part tests failed in and of passes and failures over time), `verify pass <member>`, `verify revoke <member>`, `verify reset <user>` (clear failures, cooldown and block), `verify block <user>` and `verify reload`. Records are kept in `data/verify/state.sqlite3`.
 
 When turning verification on in a server that already has members, run `verify grant-existing` once: it shows how many members would get the role, and with `e.verify grant-existing true` gives it to everyone already there (not bots or blocked users) and records them as verified. It respects Discord's rate limits, so a few thousand members take a while; progress is posted in the channel. Run it again to retry anyone it missed.
 
