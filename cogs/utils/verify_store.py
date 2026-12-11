@@ -7,6 +7,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+from .verify_bank import SECTIONS
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS verify_users (
     user_id INTEGER PRIMARY KEY,
@@ -41,7 +43,8 @@ ADDED_COLUMNS = {
     "verify_attempts": ("typed_score INTEGER", "typed_total INTEGER"),
     # Set when a moderator takes a pass away (revoke or block), cleared by the next pass:
     # until then the member's game accounts stay suspended.
-    "verify_users": ("revoked_at INTEGER",),
+    # passed_parts: JSON list of the parts passed in failed tests, which the next test skips.
+    "verify_users": ("revoked_at INTEGER", "passed_parts TEXT"),
 }
 
 
@@ -58,6 +61,23 @@ class VerifyStore:
                 for column in columns:
                     if column.split()[0] not in have:
                         self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+                        if column.startswith("passed_parts "):
+                            self._fill_passed_parts()
+
+    def _fill_passed_parts(self):
+        """Work out passed_parts for members who failed before the column existed."""
+        rows = self.db.execute(
+            "SELECT a.* FROM verify_attempts a JOIN verify_users u ON u.user_id = a.user_id"
+            " WHERE a.result = 'failed' AND u.passed_at IS NULL AND u.revoked_at IS NULL AND u.blocked = 0"
+            " ORDER BY a.started_at, a.id"
+        ).fetchall()
+        for row in rows:  # oldest first, so each member ends with their latest test
+            # A test stops at the first part failed, so every part before the last one was passed.
+            reached = [section for section in SECTIONS if row[f"{section}_total"] is not None]
+            self.db.execute(
+                "UPDATE verify_users SET passed_parts = ? WHERE user_id = ?",
+                (json.dumps(reached[:-1]), row["user_id"]),
+            )
 
     def close(self):
         self.db.close()
@@ -68,6 +88,10 @@ class VerifyStore:
     def user(self, user_id) -> dict | None:
         row = self.db.execute("SELECT * FROM verify_users WHERE user_id = ?", (user_id,)).fetchone()
         return dict(row) if row else None
+
+    def passed_parts(self, user_id) -> list[str]:
+        """Parts the member passed in earlier failed tests and needn't take again."""
+        return json.loads((self.user(user_id) or {}).get("passed_parts") or "[]")
 
     def attempts(self, user_id, limit=5) -> list[dict]:
         rows = self.db.execute(
@@ -143,12 +167,15 @@ class VerifyStore:
             self._ensure(user_id)
             self.db.execute(
                 "UPDATE verify_users SET passed_at = ?, passed_by = ?, cooldown_until = NULL,"
-                " revoked_at = NULL WHERE user_id = ?",
+                " revoked_at = NULL, passed_parts = NULL WHERE user_id = ?",
                 (now, by, user_id),
             )
 
-    def record_failure(self, user_id, now, cooldown_hours: list[int]) -> int:
-        """Count a failure and return when the member may try again (Unix time)."""
+    def record_failure(self, user_id, now, cooldown_hours: list[int], passed_parts: list[str]) -> int:
+        """Count a failure and return when the member may try again (Unix time).
+
+        passed_parts are all the parts passed so far, which the next test skips.
+        """
         with self.db:
             self._ensure(user_id)
             (failures,) = self.db.execute(
@@ -157,8 +184,8 @@ class VerifyStore:
             failures += 1
             until = now + 3600 * cooldown_hours[min(failures, len(cooldown_hours)) - 1]
             self.db.execute(
-                "UPDATE verify_users SET failures = ?, cooldown_until = ? WHERE user_id = ?",
-                (failures, until, user_id),
+                "UPDATE verify_users SET failures = ?, cooldown_until = ?, passed_parts = ? WHERE user_id = ?",
+                (failures, until, json.dumps(passed_parts), user_id),
             )
         return until
 
@@ -166,13 +193,16 @@ class VerifyStore:
         with self.db:
             self._ensure(user_id)
             self.db.execute(
-                "UPDATE verify_users SET passed_at = NULL, passed_by = NULL, revoked_at = ?"
+                "UPDATE verify_users SET passed_at = NULL, passed_by = NULL, passed_parts = NULL, revoked_at = ?"
                 " WHERE user_id = ?",
                 (now, user_id),
             )
 
     def reset(self, user_id):
-        """Clear failures, cooldown and block so the member can test now; a pass, or a revoke, stays."""
+        """Clear failures, cooldown and block so the member can test now.
+
+        A pass, a revoke and the parts already passed stay.
+        """
         with self.db:
             self.db.execute(
                 "UPDATE verify_users SET failures = 0, cooldown_until = NULL, blocked = 0"
@@ -184,7 +214,7 @@ class VerifyStore:
         with self.db:
             self._ensure(user_id)
             self.db.execute(
-                "UPDATE verify_users SET blocked = 1, passed_at = NULL, passed_by = NULL,"
+                "UPDATE verify_users SET blocked = 1, passed_at = NULL, passed_by = NULL, passed_parts = NULL,"
                 " revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?",
                 (now, user_id),
             )

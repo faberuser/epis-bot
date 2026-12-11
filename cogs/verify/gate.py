@@ -6,7 +6,7 @@ private thread only they and moderators can see. Questions come one at a time, e
 timed: letter buttons for multiple choice, and an ordinary message in the thread for
 a typed answer. The thread is deleted a few minutes after the test. Passing grants
 VERIFY_MEMBER_ROLE_ID; failing starts a cooldown that grows with each failure and
-survives leaving and rejoining. Questions come from the private bank at
+survives leaving and rejoining. The next test skips the parts already passed. Questions come from the private bank at
 VERIFY_QUESTIONS_PATH, which is uploaded to the host and never committed.
 Members never see which questions they got wrong, only their section scores.
 """
@@ -104,7 +104,8 @@ def question_seconds(section: str) -> int:
 class Session:
     user_id: int
     parts: dict[str, list[Drawn]]
-    section: str = "english"
+    passed: list[str] = field(default_factory=list)  # parts passed in earlier tests, not asked again
+    section: str = ""  # the part being asked, at first the first one this test has
     index: int = 0
     attempt_id: int = 0
     started_at: float = 0.0
@@ -118,6 +119,9 @@ class Session:
     view: discord.ui.View | None = None
     timer: asyncio.Task | None = None
     results: list[dict] = field(default_factory=list)
+
+    def __post_init__(self):
+        self.section = self.section or self.order[0]
 
     @property
     def current(self) -> Drawn:
@@ -365,13 +369,16 @@ class Verification(commands.Cog):
         if not isinstance(channel, discord.TextChannel):
             return await reply(interaction, "This button only works in the verification channel.")
 
+        counts = {
+            "english": settings.VERIFY_ENGLISH_QUESTIONS,
+            "rules": settings.VERIFY_RULES_QUESTIONS,
+            "typed": settings.VERIFY_TYPED_QUESTIONS,
+        }
+        passed = self.store.passed_parts(member.id)
         session = Session(
             member.id,
-            {
-                "english": draw(self.bank["english"], settings.VERIFY_ENGLISH_QUESTIONS, rng),
-                "rules": draw(self.bank["rules"], settings.VERIFY_RULES_QUESTIONS, rng),
-                "typed": draw(self.bank.get("typed", ()), settings.VERIFY_TYPED_QUESTIONS, rng),
-            },
+            {s: draw(self.bank.get(s, ()), count, rng) for s, count in counts.items() if s not in passed},
+            passed,
         )
         self.sessions[member.id] = session
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -400,6 +407,9 @@ class Verification(commands.Cog):
             + (" (you type each answer)" if section == "typed" else "")
             for number, section in enumerate(session.order, 1)
         )
+        if passed:
+            names = ", ".join(SECTION_NAMES[section] for section in passed)
+            parts = f"You already passed: **{names}**. You only need to take the rest.\n\n{parts}"
         embed = discord.Embed(
             title="Verification test",
             colour=settings.EMBED_COLOR,
@@ -410,7 +420,7 @@ class Verification(commands.Cog):
                 "• Typed questions: send your answer here as a normal message, in a few words.\n"
                 "• A question you don't answer in time counts as wrong.\n"
                 "• You must pass every part. If you don't pass, you must wait before trying again, "
-                "longer each time.\n\n"
+                "longer each time. The next test skips the parts you passed.\n\n"
                 f"Read the rules and the install guide first. Press **Begin** when you're ready, "
                 f"within {INTRO_SECONDS // 60} minutes."
             ),
@@ -654,13 +664,17 @@ class Verification(commands.Cog):
                 ),
             )
         else:
-            until = self.store.record_failure(session.user_id, now, settings.VERIFY_COOLDOWN_HOURS)
+            # Every part before the one just failed was passed, now or in an earlier test.
+            kept = session.passed + order[: order.index(session.section)]
+            until = self.store.record_failure(session.user_id, now, settings.VERIFY_COOLDOWN_HOURS, kept)
+            left = ", ".join(SECTION_NAMES[s] for s in order[order.index(session.section) :])
             embed = discord.Embed(
                 title="You didn't pass this time",
                 colour=FAIL_COLOUR,
                 description=(
                     "Read the rules and the install guide again carefully. "
                     f"You can try again <t:{until}:R>."
+                    + (f" You only need to take: **{left}**." if kept else "")
                 ),
             )
         embed.add_field(name="Your scores", value="\n".join(scores), inline=False)
@@ -714,9 +728,14 @@ class Verification(commands.Cog):
             )
         else:
             embed.add_field(name="Member", value="Left the server during the test")
-        for section in session.order:
+        for section in SECTIONS:
             score = reached.get(section)
-            embed.add_field(name=SECTION_NAMES[section], value=f"{score[0]}/{score[1]}" if score else "Not reached")
+            if section in session.passed:
+                embed.add_field(name=SECTION_NAMES[section], value="Passed in an earlier test")
+            elif section in session.order:
+                embed.add_field(
+                    name=SECTION_NAMES[section], value=f"{score[0]}/{score[1]}" if score else "Not reached"
+                )
         embed.add_field(name="Took", value=f"{round(time.monotonic() - session.started_at)} s")
         embed.add_field(
             name="Answer time",
@@ -795,7 +814,7 @@ class Verification(commands.Cog):
                 "only you and the moderators can see.\n"
                 "3. Answer a short English test, a few reading questions you answer by typing, "
                 "then questions about the rules and the install guide. Each question is timed.\n\n"
-                "If you don't pass, you can try again after a wait."
+                "If you don't pass, you can try again after a wait, and you only take the parts you haven't passed."
             ),
         )
         await target.send(embed=embed, view=StartView(self))
@@ -821,6 +840,9 @@ class Verification(commands.Cog):
                 value=f"until <t:{cooldown}:f>" if cooldown and cooldown > time.time() else "None",
             )
             embed.add_field(name="Blocked", value="Yes" if record["blocked"] else "No")
+            parts = self.store.passed_parts(user.id)
+            if parts:
+                embed.add_field(name="Parts passed so far", value=", ".join(SECTION_NAMES[s] for s in parts))
             if record["left_at"]:
                 embed.add_field(name="Left the server", value=f"<t:{record['left_at']}:f>")
         lines = []
