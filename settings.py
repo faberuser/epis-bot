@@ -68,19 +68,19 @@ def _gm_server():
     return server
 
 
-def _gm_channel_ids():
-    raw = os.getenv("GM_CHANNEL_IDS", "").strip()
+def _channel_ids(name):
+    raw = os.getenv(name, "").strip()
     if not raw:
         return frozenset()
     try:
         values = [int(value.strip()) for value in raw.split(",")]
     except ValueError:
         raise ValueError(
-            "GM_CHANNEL_IDS must contain comma-separated positive integer channel IDs"
+            f"{name} must contain comma-separated positive integer channel IDs"
         ) from None
     if any(value <= 0 for value in values):
         raise ValueError(
-            "GM_CHANNEL_IDS must contain comma-separated positive integer channel IDs"
+            f"{name} must contain comma-separated positive integer channel IDs"
         )
     return frozenset(values)
 
@@ -184,7 +184,9 @@ KRE_INVITE = os.getenv("KRE_INVITE", "").strip()
 # sprk GM admin listener; any blank value disables the GM commands.
 GM_SERVER = _gm_server()
 GM_KEY = os.getenv("GM_KEY", "").strip()
-GM_CHANNEL_IDS = _gm_channel_ids()
+GM_CHANNEL_IDS = _channel_ids("GM_CHANNEL_IDS")
+# Bot channels (e.g. #bot-spam) that some prefix commands are limited to; blank allows any channel.
+BOT_CHANNEL_IDS = _channel_ids("BOT_CHANNEL_IDS")
 # New-member verification; a blank guild or role ID disables it.
 VERIFY_GUILD_ID = _integer("VERIFY_GUILD_ID", 0)
 VERIFY_MEMBER_ROLE_ID = _integer("VERIFY_MEMBER_ROLE_ID", 0)

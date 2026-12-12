@@ -6,7 +6,8 @@ from discord.ext import commands
 class Error(commands.Cog):
     @commands.Cog.listener()
     async def on_command_error(self, ctx, error):
-        if isinstance(error, commands.CommandNotFound):
+        # CommandNotFound, or a check that already told the user why.
+        if isinstance(error, commands.CommandNotFound) or getattr(error, "handled", False):
             return
         if isinstance(error, commands.CommandOnCooldown):
             message = f"Try again in {error.retry_after:.1f} seconds."
