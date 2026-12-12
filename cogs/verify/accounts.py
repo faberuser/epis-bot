@@ -31,6 +31,7 @@ from discord.ext import commands, tasks
 
 import settings
 
+from ..utils.bot_channel import check_bot_channel
 from ..utils.gm_api import GMClient, GMError
 
 log = logging.getLogger(__name__)
@@ -460,6 +461,11 @@ class Accounts(commands.Cog):
     async def offer(self, ctx: commands.Context, text: str, label: str, action, style=discord.ButtonStyle.primary):
         view = OwnerButton(ctx.author, label, action, style)
         view.message = await ctx.reply(text, view=view, mention_author=False)
+
+    async def cog_check(self, ctx: commands.Context) -> bool:
+        # The e.account commands only work in the bot channels. Elsewhere the
+        # message is deleted, so a launcher code in it stays private too.
+        return await check_bot_channel(ctx, " (or `/account` anywhere)")
 
     @commands.group(name="account", invoke_without_command=True, help="Your game accounts: account <verify|create|link|list|delete|reset-password>")
     @commands.guild_only()
