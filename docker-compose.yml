@@ -22,6 +22,7 @@ services:
       GM_SERVER: ${GM_SERVER:-}
       GM_KEY: ${GM_KEY:-}
       GM_CHANNEL_IDS: ${GM_CHANNEL_IDS:-}
+      BOT_CHANNEL_IDS: ${BOT_CHANNEL_IDS:-}
       VERIFY_GUILD_ID: ${VERIFY_GUILD_ID:-}
       VERIFY_MEMBER_ROLE_ID: ${VERIFY_MEMBER_ROLE_ID:-}
       VERIFY_LOG_CHANNEL_ID: ${VERIFY_LOG_CHANNEL_ID:-}
@@ -40,6 +41,9 @@ services:
       VERIFY_COOLDOWN_HOURS: ${VERIFY_COOLDOWN_HOURS:-}
       GAME_SERVERS: ${GAME_SERVERS:-}
       GAME_MAX_ACCOUNTS: ${GAME_MAX_ACCOUNTS:-2}
+      SHAME_CHANNEL_ID: ${SHAME_CHANNEL_ID:-}
+      SHAME_STAFF_CHANNEL_ID: ${SHAME_STAFF_CHANNEL_ID:-}
+      SHAME_ALERT_KINDS: ${SHAME_ALERT_KINDS:-}
     volumes:
       # Host folder for runtime data, including the private verification bank at
       # data/verify/questions.json. Must be owned by the bot's user: chown -R 10001:10001
