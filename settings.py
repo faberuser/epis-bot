@@ -187,6 +187,9 @@ GM_KEY = os.getenv("GM_KEY", "").strip()
 GM_CHANNEL_IDS = _channel_ids("GM_CHANNEL_IDS")
 # Bot channels (e.g. #bot-spam) that some prefix commands are limited to; blank allows any channel.
 BOT_CHANNEL_IDS = _channel_ids("BOT_CHANNEL_IDS")
+# krinfo's balance board: its address and the key it shares with the bot; blank disables the posts.
+BALANCE_URL = _address(os.getenv("BALANCE_URL", ""))
+BALANCE_BOT_KEY = os.getenv("BALANCE_BOT_KEY", "").strip()
 # New-member verification; a blank guild or role ID disables it.
 VERIFY_GUILD_ID = _integer("VERIFY_GUILD_ID", 0)
 VERIFY_MEMBER_ROLE_ID = _integer("VERIFY_MEMBER_ROLE_ID", 0)

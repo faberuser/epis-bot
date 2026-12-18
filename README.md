@@ -55,6 +55,8 @@ All settings come from environment variables. For local development, `settings.p
 | `GM_KEY`                 | GM administrator key (`SPRK_GM_KEY` for `gm.py`). Blank disables GM commands.                                                                                          |
 | `GM_CHANNEL_IDS`         | Comma-separated channel IDs where `gm` commands run, e.g. `123456789012345678,234567890123456789`. Blank disables GM commands.                                         |
 | `BOT_CHANNEL_IDS`        | Comma-separated bot channel IDs, e.g. a bot-spam channel. Some prefix commands (`e.account`) only work there: elsewhere the message is deleted and a short notice points there. Blank allows any channel; `/account` works anywhere. |
+| `BALANCE_URL`            | Address of the krinfo website whose balance board the bot posts from, e.g. `https://krinfo.net`. Blank disables it; see [Balance board](#balance-board). |
+| `BALANCE_BOT_KEY`        | Key shared with that website's `BALANCE_BOT_KEY`, at least 32 characters. Blank disables the posts. |
 | `VERIFY_GUILD_ID`        | Server where new members must pass verification. Blank disables it.                                                                                                    |
 | `VERIFY_MEMBER_ROLE_ID`  | Role given on passing; every channel except the verification channel should need it. Blank disables verification.                                                    |
 | `VERIFY_LOG_CHANNEL_ID`  | Optional channel for pass/fail reports with scores, answer times and every question with the member's answer. Blank disables reports.                                                                           |
@@ -76,6 +78,12 @@ All settings come from environment variables. For local development, `settings.p
 | `SHAME_CHANNEL_ID`       | Optional public Hall of Shame channel for new game bans; see [Game accounts](#game-accounts). Blank disables it. |
 | `SHAME_STAFF_CHANNEL_ID` | Optional staff-only channel for the same bans with the accounts and members each one reached, and for security alerts. Blank disables it. |
 | `SHAME_ALERT_KINDS`      | Security flag kinds posted to the staff channel, comma separated; defaults to `honeypot,decoy`, and `none` turns alerts off. |
+
+## Balance board
+
+The bot posts from the private balance board on [krinfo](https://github.com/faberuser/krinfo#balance-board) and pings who is needed: reviewers for new changes, the author when someone asks for changes or finds a problem, owners when a change is approved, and testers when it's on the test server. Posts have buttons to vote, and stay up to date with votes made on the website. The website checks every press against that person's role there.
+
+Set `BALANCE_URL` and `BALANCE_BOT_KEY` (the same key on both sides, made with `openssl rand -hex 32`), restart, then enter the channel's ID on the board's **Members** page. The bot needs View Channel, Send Messages and Embed Links in it. In that channel, `balance` shows everything in progress; elsewhere the command is ignored.
 
 ## New-member verification
 
