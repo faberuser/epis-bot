@@ -96,6 +96,15 @@ def pass_marks() -> dict[str, int]:
     }
 
 
+def question_counts() -> dict[str, int]:
+    """Questions per test in each part; 0 turns the part off."""
+    return {
+        "english": settings.VERIFY_ENGLISH_QUESTIONS,
+        "rules": settings.VERIFY_RULES_QUESTIONS,
+        "typed": settings.VERIFY_TYPED_QUESTIONS,
+    }
+
+
 def question_seconds(section: str) -> int:
     return settings.VERIFY_TYPED_SECONDS if section == "typed" else settings.VERIFY_QUESTION_SECONDS
 
@@ -369,12 +378,35 @@ class Verification(commands.Cog):
         if not isinstance(channel, discord.TextChannel):
             return await reply(interaction, "This button only works in the verification channel.")
 
-        counts = {
-            "english": settings.VERIFY_ENGLISH_QUESTIONS,
-            "rules": settings.VERIFY_RULES_QUESTIONS,
-            "typed": settings.VERIFY_TYPED_QUESTIONS,
-        }
+        counts = question_counts()
+        active = [s for s in SECTIONS if counts[s] and self.bank.get(s)]
+        if not active:
+            log.error("No verification part is on and has questions in the bank.")
+            return await reply(interaction, "Verification isn't available right now. Please tell a moderator.")
         passed = self.store.passed_parts(member.id)
+        if all(s in passed for s in active):
+            # The only parts left to take were turned off since the last test.
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            self.store.record_pass(member.id, now)
+            granted = await self.grant(member, "Passed every part of verification")
+            await self.sync_game(member.id)
+            await interaction.followup.send(
+                "You already passed every part of the test. Welcome!"
+                if granted
+                else "You already passed every part, but I couldn't give you the role. Please tell a moderator.",
+                ephemeral=True,
+            )
+            await self.log_event(
+                discord.Embed(
+                    title="Verification passed",
+                    colour=PASS_COLOUR,
+                    description=(
+                        f"{member.mention} (`{member.id}`) passed every part still on in earlier tests."
+                        + ("" if granted else " The role could not be given; check the bot's role position.")
+                    ),
+                )
+            )
+            return
         session = Session(
             member.id,
             {s: draw(self.bank.get(s, ()), count, rng) for s, count in counts.items() if s not in passed},
@@ -410,14 +442,18 @@ class Verification(commands.Cog):
         if passed:
             names = ", ".join(SECTION_NAMES[section] for section in passed)
             parts = f"You already passed: **{names}**. You only need to take the rest.\n\n{parts}"
+        kinds = ""
+        if any(section != "typed" for section in session.order):
+            kinds += "• Multiple-choice questions: press the letter of your answer.\n"
+        if "typed" in session.order:
+            kinds += "• Typed questions: send your answer here as a normal message, in a few words.\n"
         embed = discord.Embed(
             title="Verification test",
             colour=settings.EMBED_COLOR,
             description=(
                 f"{parts}\n\n"
                 "• This thread is private: only you and the moderators can see it.\n"
-                "• Multiple-choice questions: press the letter of your answer.\n"
-                "• Typed questions: send your answer here as a normal message, in a few words.\n"
+                f"{kinds}"
                 "• A question you don't answer in time counts as wrong.\n"
                 "• You must pass every part. If you don't pass, you must wait before trying again, "
                 "longer each time. The next test skips the parts you passed.\n\n"
@@ -804,6 +840,16 @@ class Verification(commands.Cog):
     @verify.command(name="panel", description="Post the verification Start button")
     async def panel(self, ctx, channel: discord.TextChannel | None = None):
         target = channel or ctx.channel
+        counts = question_counts()
+        kinds = {
+            "english": "a short English test",
+            "typed": "a few reading questions you answer by typing",
+            "rules": "questions about the rules and the install guide",
+        }
+        # Before the bank loads, go by the settings alone.
+        asked = [
+            kinds[s] for s in SECTIONS if counts[s] and (self.bank is None or self.bank.get(s))
+        ]
         embed = discord.Embed(
             title="Verification",
             colour=settings.EMBED_COLOR,
@@ -812,8 +858,7 @@ class Verification(commands.Cog):
                 "1. Read the rules and the install guide carefully.\n"
                 "2. Press **Start verification** below. The test opens in a private thread "
                 "only you and the moderators can see.\n"
-                "3. Answer a short English test, a few reading questions you answer by typing, "
-                "then questions about the rules and the install guide. Each question is timed.\n\n"
+                f"3. Answer {', then '.join(asked)}. Each question is timed.\n\n"
                 "If you don't pass, you can try again after a wait, and you only take the parts you haven't passed."
             ),
         )
@@ -1107,7 +1152,10 @@ class Verification(commands.Cog):
         assert self.bank is not None
         english, rules, typed = (len(self.bank[s]) for s in ("english", "rules", "typed"))
         message = f"Loaded {english} English, {rules} rules and {typed} typed questions."
-        if not typed:
+        off = [SECTION_NAMES[s] for s, count in question_counts().items() if not count]
+        if off:
+            message += f" Turned off in the settings: {', '.join(off)}."
+        if not typed and settings.VERIFY_TYPED_QUESTIONS:
             message += ' The test has no typed part: add a "typed" list to the bank for one.'
         if english < settings.VERIFY_ENGLISH_QUESTIONS:
             message += (
