@@ -211,12 +211,10 @@ def load_bank(path) -> dict[str, tuple[Question, ...]]:
 
 
 def draw(questions, count: int, rng: random.Random) -> list[Drawn]:
-    """Pick `count` questions in random order; 0, or more than there are, takes all.
+    """Pick `count` questions in random order; more than there are takes all, 0 none.
     At most one question of each group (the same passage) is picked."""
-    if not questions:
+    if not questions or count <= 0:
         return []
-    if not 0 < count < len(questions):
-        count = len(questions)
     picked, groups = [], set()
     for question in rng.sample(list(questions), len(questions)):
         if question.group and question.group in groups:
