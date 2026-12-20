@@ -81,9 +81,11 @@ All settings come from environment variables. For local development, `settings.p
 
 ## Balance board
 
-The bot posts from the private balance board on [krinfo](https://github.com/faberuser/krinfo#balance-board) and pings who is needed: reviewers for new changes, the author when someone asks for changes or finds a problem, owners when a change is approved, and testers when it's on the test server. Posts have buttons to vote, and stay up to date with votes made on the website. The website checks every press against that person's role there.
+The bot posts from the private balance board on [krinfo](https://github.com/faberuser/krinfo#balance-board) and pings who is needed: reviewers for new changes, the author when someone asks for changes or finds a problem, owners when a change is approved, and testers when it's on the test server. Posts have buttons to vote, comment and edit, and stay up to date with votes made on the website. The website checks every press against that person's role there.
 
 Set `BALANCE_URL` and `BALANCE_BOT_KEY` (the same key on both sides, made with `openssl rand -hex 32`), restart, then enter the channel's ID on the board's **Members** page. The bot needs View Channel, Send Messages and Embed Links in it. In that channel, `balance` shows everything in progress; elsewhere the command is ignored.
+
+When `GITHUB_DEPLOY_BRANCH` is `testing`, the bot also marks changes as in test after a successful deployment. It sends the board the pull requests that were deployed, including earlier ones whose own deployment failed. The board marks an approved change when a description or commit names its revision, such as `theo-r3`, or a commit starts with its name, such as `feat: theo s2 30%`. This doesn't need the `merges` announcements, but for a private repository `GITHUB_TOKEN` also needs Pull requests read access.
 
 ## New-member verification
 
