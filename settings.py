@@ -216,7 +216,10 @@ VERIFY_ENGLISH_QUESTIONS = _integer("VERIFY_ENGLISH_QUESTIONS", 10)
 VERIFY_RULES_QUESTIONS = _integer("VERIFY_RULES_QUESTIONS", 10)
 VERIFY_QUESTION_SECONDS = _integer("VERIFY_QUESTION_SECONDS", 30, minimum=10)
 VERIFY_TYPED_QUESTIONS = _integer("VERIFY_TYPED_QUESTIONS", 10)
-if VERIFY_ENABLED and not (VERIFY_ENGLISH_QUESTIONS or VERIFY_RULES_QUESTIONS or VERIFY_TYPED_QUESTIONS):
+# When set, members verify by typing this phrase (hidden in the rules) instead of taking
+# the test; blank keeps the test. Capitals, spaces and punctuation don't matter.
+VERIFY_PHRASE = os.getenv("VERIFY_PHRASE", "").strip()
+if VERIFY_ENABLED and not VERIFY_PHRASE and not (VERIFY_ENGLISH_QUESTIONS or VERIFY_RULES_QUESTIONS or VERIFY_TYPED_QUESTIONS):
     raise ValueError(
         "VERIFY_ENGLISH_QUESTIONS, VERIFY_RULES_QUESTIONS and VERIFY_TYPED_QUESTIONS can't all be 0"
     )

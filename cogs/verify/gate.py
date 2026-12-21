@@ -14,6 +14,7 @@ Members never see which questions they got wrong, only their section scores.
 import asyncio
 import io
 import logging
+import re
 import secrets
 import statistics
 import time
@@ -105,6 +106,11 @@ def question_counts() -> dict[str, int]:
     }
 
 
+def normalise_phrase(text: str) -> str:
+    """Lower case, punctuation dropped and spaces collapsed: "I understand." is "i understand"."""
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+
+
 def question_seconds(section: str) -> int:
     return settings.VERIFY_TYPED_SECONDS if section == "typed" else settings.VERIFY_QUESTION_SECONDS
 
@@ -171,6 +177,21 @@ class StartView(discord.ui.View):
     )
     async def start(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog.start(interaction)
+
+
+class PhraseModal(discord.ui.Modal, title="Verification"):
+    """The form the Start button opens when VERIFY_PHRASE is set."""
+
+    phrase = discord.ui.TextInput(
+        label="What do the rules tell you to type?", max_length=200, placeholder="Type it here"
+    )
+
+    def __init__(self, cog: "Verification"):
+        super().__init__()
+        self.cog = cog
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.cog.check_phrase(interaction, self.phrase.value)
 
 
 class MemberView(discord.ui.View):
@@ -352,7 +373,7 @@ class Verification(commands.Cog):
                 return await reply(interaction, "You passed before. Welcome back!")
             return await reply(interaction, "You passed before, but I couldn't give you the role. Please tell a moderator.")
         cooldown = record.get("cooldown_until") or 0
-        if cooldown > now:
+        if cooldown > now and not settings.VERIFY_PHRASE:
             return await reply(
                 interaction,
                 f"You can try again <t:{cooldown}:R>. Use the time to read the rules and the install guide again.",
@@ -362,6 +383,8 @@ class Verification(commands.Cog):
             return await reply(
                 interaction, f"Your Discord account is too new to verify. You can start <t:{ready}:R>."
             )
+        if settings.VERIFY_PHRASE:
+            return await interaction.response.send_modal(PhraseModal(self))
         existing = self.sessions.get(member.id)
         if existing is not None:
             where = f" in {existing.thread.mention}" if existing.thread else ""
@@ -474,6 +497,47 @@ class Verification(commands.Cog):
             await interaction.followup.send("I couldn't open your test. Please tell a moderator.", ephemeral=True)
             return
         await interaction.followup.send(f"Your test is ready in {thread.mention}.", ephemeral=True)
+
+    async def check_phrase(self, interaction: discord.Interaction, typed: str):
+        """Give the role to a member who typed VERIFY_PHRASE in the form."""
+        member = interaction.user
+        if not isinstance(member, discord.Member) or not settings.VERIFY_PHRASE:
+            return await reply(interaction, "Verification has changed. Press **Start verification** again.")
+        if (self.store.user(member.id) or {}).get("blocked"):
+            return await reply(
+                interaction,
+                "You can't verify. Contact a moderator if you think this is a mistake.",
+            )
+        if normalise_phrase(typed) != normalise_phrase(settings.VERIFY_PHRASE):
+            await reply(interaction, "That's not it. Read the rules again carefully, then try again.")
+            await self.log_event(
+                discord.Embed(
+                    title="Verification phrase wrong",
+                    colour=FAIL_COLOUR,
+                    description=f"{member.mention} (`{member.id}`) typed: {discord.utils.escape_markdown(typed[:200])}",
+                )
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        self.store.record_pass(member.id, int(time.time()))
+        granted = await self.grant(member, "Typed the verification phrase")
+        await self.sync_game(member.id)
+        await interaction.followup.send(
+            "Welcome! The rest of the server is now open to you."
+            if granted
+            else "That's right, but I couldn't give you the member role. Please tell a moderator.",
+            ephemeral=True,
+        )
+        await self.log_event(
+            discord.Embed(
+                title="Verification passed",
+                colour=PASS_COLOUR,
+                description=(
+                    f"{member.mention} (`{member.id}`) typed the verification phrase."
+                    + ("" if granted else " The role could not be given; check the bot's role position.")
+                ),
+            )
+        )
 
     async def discard(self, session: Session):
         """Drop a test that was never begun, and its thread."""
@@ -840,6 +904,19 @@ class Verification(commands.Cog):
     @verify.command(name="panel", description="Post the verification Start button")
     async def panel(self, ctx, channel: discord.TextChannel | None = None):
         target = channel or ctx.channel
+        if settings.VERIFY_PHRASE:
+            embed = discord.Embed(
+                title="Verification",
+                colour=settings.EMBED_COLOR,
+                description=(
+                    "Before you can see the rest of the server, you need to verify.\n\n"
+                    "1. Read the rules carefully: they tell you what to type.\n"
+                    "2. Press **Start verification** below and type it in the box."
+                ),
+            )
+            await target.send(embed=embed, view=StartView(self))
+            await ctx.send(f"Posted the verification panel in {target.mention}.", ephemeral=True)
+            return
         counts = question_counts()
         kinds = {
             "english": "a short English test",
@@ -1152,6 +1229,8 @@ class Verification(commands.Cog):
         assert self.bank is not None
         english, rules, typed = (len(self.bank[s]) for s in ("english", "rules", "typed"))
         message = f"Loaded {english} English, {rules} rules and {typed} typed questions."
+        if settings.VERIFY_PHRASE:
+            message += " The test is off while VERIFY_PHRASE is set: members type the phrase instead."
         off = [SECTION_NAMES[s] for s, count in question_counts().items() if not count]
         if off:
             message += f" Turned off in the settings: {', '.join(off)}."
