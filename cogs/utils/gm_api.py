@@ -11,6 +11,11 @@ log = logging.getLogger(__name__)
 class GMError(Exception):
     """A GM request failed; the message is safe to show in Discord."""
 
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        # The server's HTTP status, when it answered.
+        self.status = status
+
 
 class GMClient:
     def __init__(self, server: str, key: str, *, timeout: float = 15):
@@ -46,13 +51,13 @@ class GMClient:
             message = result.get("InternalErrorMessage") if isinstance(result, dict) else None
             if response.status >= 500:
                 log.warning("GM request %s returned HTTP %s: %s", path, response.status, body[:500])
-                raise GMError("The game server had an internal error. Please try again later.")
+                raise GMError("The game server had an internal error. Please try again later.", response.status)
             if isinstance(message, str) and message:
-                raise GMError(message)
+                raise GMError(message, response.status)
             if response.status in (401, 403):
-                raise GMError("The GM server rejected the configured GM key.")
+                raise GMError("The GM server rejected the configured GM key.", response.status)
             log.warning("GM request %s returned HTTP %s: %s", path, response.status, body[:500])
-            raise GMError(f"GM server returned HTTP {response.status}: {body[:300] or 'no details'}")
+            raise GMError(f"GM server returned HTTP {response.status}: {body[:300] or 'no details'}", response.status)
         if result is None:
             raise GMError("GM server returned a response that is not JSON.")
         if not isinstance(result, dict):

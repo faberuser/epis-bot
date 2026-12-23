@@ -47,6 +47,9 @@ services:
       SHAME_CHANNEL_ID: ${SHAME_CHANNEL_ID:-}
       SHAME_STAFF_CHANNEL_ID: ${SHAME_STAFF_CHANNEL_ID:-}
       SHAME_ALERT_KINDS: ${SHAME_ALERT_KINDS:-}
+      TITLE_ROLES: ${TITLE_ROLES:-0}
+      TITLE_SERVERS: ${TITLE_SERVERS:-}
+      TITLE_ROLES_BELOW: ${TITLE_ROLES_BELOW:-}
     volumes:
       # Host folder for runtime data, including the private verification bank at
       # data/verify/questions.json. Must be owned by the bot's user: chown -R 10001:10001

@@ -79,6 +79,9 @@ All settings come from environment variables. For local development, `settings.p
 | `SHAME_CHANNEL_ID`       | Optional public Hall of Shame channel for new game bans; see [Game accounts](#game-accounts). Blank disables it. |
 | `SHAME_STAFF_CHANNEL_ID` | Optional staff-only channel for the same bans with the accounts and members each one reached, and for security alerts. Blank disables it. |
 | `SHAME_ALERT_KINDS`      | Security flag kinds posted to the staff channel, comma separated; defaults to `honeypot,decoy`, and `none` turns alerts off. |
+| `TITLE_ROLES`            | `1` gives linked members a coloured role for the title they wear in the game; see [Title roles](#title-roles). Default `0`. |
+| `TITLE_SERVERS`          | Names from `GAME_SERVERS` whose titles count for title roles, comma separated, e.g. `Grinding`. Blank uses all of them. |
+| `TITLE_ROLES_BELOW`      | ID of the role new title roles are placed below. Blank uses the bot's own role. |
 
 ## Balance board
 
@@ -144,6 +147,16 @@ The staff channel also gets security alerts within a minute: each new game-serve
 Moderators (Manage Roles) have `/account-admin`: `list <user>`, `whois <server> <username>`, `exempt <server> <username> <reason>` for moderator and test accounts that should skip the Discord checks, `unexempt`, and `status`.
 
 `/account` and `/account-admin` are the bot's only slash commands besides the general ones: after deploying, the bot owner runs `e.sync` (or `e.sync global`) once so Discord shows them. The `gm` and `verify` commands are prefix commands only (`e.gm …`, `e.verify …`).
+
+### Title roles
+
+With `TITLE_ROLES=1`, a member linked to a game account gets a role with the name and colour of the title they wear in the game, within a minute. If they have several accounts, on any of the servers in `TITLE_SERVERS` (all of `GAME_SERVERS` when blank), the title they put on **last** counts, so members choose what Discord shows by equipping it. Taking that title off shows the one another account still wears; wearing none removes the role. Banned accounts and suspended members show nothing.
+
+The four weekly rank 1 titles (Titanfall, Arena Champion, Victory Sovereign and Velkazar's Doom) are shown apart from other members in the member list and leave with the title when the week ends. The bot makes those four roles when it starts; every other title role is made when someone first wears the title and deleted after a week without anyone wearing it (sooner when the server nears Discord's limit of 250 roles).
+
+The bot needs **Manage Roles**, with its role above the title roles. It places each new role once, below `TITLE_ROLES_BELOW`; you can move the roles afterwards. A member's name takes the colour of their highest coloured role, and they are listed under their highest separately shown role, so put title roles below staff roles to keep those as they are. Title roles have no permissions and can't be mentioned, and only the bot should give them: it removes one given by hand. The bot never touches a role it didn't make; it keeps their IDs in `title_roles.json` beside the question bank. Turning `TITLE_ROLES` off leaves the roles as they are; delete them by hand if you no longer want them.
+
+Names and colours are in `cogs/verify/titles.json`; a title missing there gets no role. The game servers need the `discord` action of sprk-forge's `/cheat/title`; servers without it count as wearing no titles.
 
 ## Docker data folder
 

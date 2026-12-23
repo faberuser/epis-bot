@@ -203,6 +203,10 @@ SHAME_ALERT_KINDS = [
     for kind in (os.getenv("SHAME_ALERT_KINDS", "").strip() or "honeypot,decoy").split(",")
     if kind.strip() and kind.strip().lower() != "none"
 ]
+# Roles for the titles members wear in the game: 1 turns them on. New ones go below
+# TITLE_ROLES_BELOW, a role ID; blank uses the bot's own role.
+TITLE_ROLES = _integer("TITLE_ROLES", 0, maximum=1) == 1
+TITLE_ROLES_BELOW = _integer("TITLE_ROLES_BELOW", 0)
 VERIFY_ENABLED = bool(VERIFY_GUILD_ID and VERIFY_MEMBER_ROLE_ID)
 # The private question bank: uploaded to the data volume, never committed.
 VERIFY_QUESTIONS_PATH = _project_path(
@@ -249,3 +253,16 @@ VERIFY_MIN_ACCOUNT_AGE_DAYS = _integer("VERIFY_MIN_ACCOUNT_AGE_DAYS", 30)
 VERIFY_COOLDOWN_HOURS = _cooldown_hours()
 # Game servers whose accounts members create and link through the bot.
 GAME_SERVERS = _game_servers()
+
+
+def _title_servers():
+    """The GAME_SERVERS entries named in TITLE_SERVERS, or all of them when it's blank."""
+    names = [name.strip().casefold() for name in os.getenv("TITLE_SERVERS", "").split(",") if name.strip()]
+    unknown = set(names) - {server.name.casefold() for server in GAME_SERVERS}
+    if unknown:
+        raise ValueError(f"TITLE_SERVERS names servers that are not in GAME_SERVERS: {', '.join(sorted(unknown))}")
+    return [server for server in GAME_SERVERS if not names or server.name.casefold() in names]
+
+
+# Game servers whose worn titles become Discord roles.
+TITLE_SERVERS = _title_servers()
