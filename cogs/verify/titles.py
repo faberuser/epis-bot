@@ -3,13 +3,15 @@
 Every minute the bot asks each game server in TITLE_SERVERS which title every
 linked member put on last, on any of their accounts (`discord` on
 /cheat/title). The latest one of all servers becomes the member's role; taking
-it off shows the title another account still wears, or none. titles.json has
-each title's name and colour. The weekly rank 1 titles (`rank_one`) are listed
+it off shows the title another account still wears, or none. The same answer has
+each title's name and colour (`Catalog`); when the server's list changes, the bot
+renames and recolours the role it already made. Where servers disagree, the
+first in TITLE_SERVERS counts. The weekly rank 1 titles (`rank_one`) are listed
 apart from other members; the bot makes those roles at the start and keeps
 them. The other roles are made when someone first wears the title and deleted
 after a week without one.
 
-The bot only ever gives, takes, moves and deletes roles it made itself, whose
+The bot only ever gives, takes, changes, moves and deletes roles it made itself, whose
 IDs it keeps in title_roles.json. New roles go below TITLE_ROLES_BELOW (or the
 bot's own role) once; moderators can then move them, as long as they stay below
 the bot's role. Title roles have no permissions and can't be mentioned.
@@ -31,7 +33,6 @@ from ..utils.gm_api import GMClient, GMError
 log = logging.getLogger(__name__)
 
 PATH = "/cheat/title"
-CATALOG = Path(__file__).with_name("titles.json")
 STATE = settings.VERIFY_QUESTIONS_PATH.parent / "title_roles.json"
 REASON = "Title worn in the game"
 KEEP_UNUSED = 7 * 86_400
@@ -43,9 +44,10 @@ class Titles(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.servers = {config.name: GMClient(config.address, config.key) for config in settings.TITLE_SERVERS}
-        self.catalog: dict[str, dict] = json.loads(CATALOG.read_text(encoding="utf-8"))
+        # Each title's name, colour and `rank_one`, from the servers' last answers.
+        self.catalog: dict[str, dict] = {}
         # Each server's last answer, used while it can't be reached.
-        self.answers: dict[str, list[dict]] = {}
+        self.answers: dict[str, dict] = {}
         # The bot's roles by title, when each was last worn, and those still to be moved into place.
         self.roles: dict[str, int] = {}
         self.worn: dict[str, float] = {}
@@ -87,19 +89,28 @@ class Titles(commands.Cog):
         for name, api in self.servers.items():
             try:
                 # A server without titles yet has no such list (or, with 404, no such action).
-                self.answers[name] = (await api.post(PATH, {"Action": "discord"})).get("Members") or []
+                self.answers[name] = await api.post(PATH, {"Action": "discord"})
             except GMError as error:
                 if error.status == 404:
-                    self.answers[name] = []
+                    self.answers[name] = {}
                 else:
                     log.warning("Could not fetch worn titles from %s: %s", name, error)
-        return len(self.answers) == len(self.servers)
+        if len(self.answers) < len(self.servers):
+            return False
+        self.catalog = {}
+        for name in self.servers:
+            for title, entry in (self.answers[name].get("Catalog") or {}).items():
+                self.catalog.setdefault(title, entry)
+        if not self.catalog:
+            # Without names every role would be taken away.
+            self.warn_once("No game server sends a title list yet; title roles stay as they are.")
+        return bool(self.catalog)
 
     def wanted(self, guild: discord.Guild) -> dict[int, str]:
         """The title each member in the Discord server shows."""
         latest: dict[int, tuple[int, str]] = {}
-        for members in self.answers.values():
-            for item in members:
+        for answer in self.answers.values():
+            for item in answer.get("Members") or []:
                 member, title = int(item["DiscordId"]), item["Title"]
                 if guild.get_member(member) is None:
                     continue
@@ -107,7 +118,7 @@ class Titles(commands.Cog):
                     latest[member] = (item["EquippedAt"], title)
         titles = {member: title for member, (_, title) in latest.items()}
         for title in set(titles.values()) - self.catalog.keys():
-            self.warn_once(f"Title {title} is not in titles.json; members wearing it get no role.")
+            self.warn_once(f"Title {title} is in no server's title list; members wearing it get no role.")
         return {member: title for member, title in titles.items() if title in self.catalog}
 
     # The roles
@@ -157,6 +168,23 @@ class Titles(commands.Cog):
         self.save()
         return role
 
+    async def restyle(self, guild: discord.Guild):
+        """Give the bot's existing roles the name and colour the server's list now has."""
+        for title, role_id in self.roles.items():
+            role, entry = guild.get_role(role_id), self.catalog.get(title)
+            if role is None or entry is None:
+                continue
+            name, colour = entry["name"], discord.Colour.from_str(entry["colour"])
+            hoist = self.rank_one(title)
+            if (role.name, role.colour, role.hoist) == (name, colour, hoist):
+                continue
+            try:
+                await role.edit(name=name, colour=colour, hoist=hoist, reason="The title changed in the game")
+            except discord.Forbidden:
+                raise
+            except discord.HTTPException as error:
+                log.warning("Could not update the role of title %s: %s", title, error)
+
     async def place(self, guild: discord.Guild):
         """Move new roles below the chosen role, rank 1 titles above the others."""
         for _ in range(20):  # Discord announces new roles to the bot a moment after making them.
@@ -196,6 +224,7 @@ class Titles(commands.Cog):
         """Match every member's title role to what they wear."""
         wanted = self.wanted(guild)
         used = set(wanted.values())
+        await self.restyle(guild)
         now = time.time()
         for title in used & self.roles.keys():
             self.worn[title] = now

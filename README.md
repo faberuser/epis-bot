@@ -156,7 +156,7 @@ The four weekly rank 1 titles (Titanfall, Arena Champion, Victory Sovereign and 
 
 The bot needs **Manage Roles**, with its role above the title roles. It places each new role once, below `TITLE_ROLES_BELOW`; you can move the roles afterwards. A member's name takes the colour of their highest coloured role, and they are listed under their highest separately shown role, so put title roles below staff roles to keep those as they are. Title roles have no permissions and can't be mentioned, and only the bot should give them: it removes one given by hand. The bot never touches a role it didn't make; it keeps their IDs in `title_roles.json` beside the question bank. Turning `TITLE_ROLES` off leaves the roles as they are; delete them by hand if you no longer want them.
 
-Names and colours are in `cogs/verify/titles.json`; a title missing there gets no role. The game servers need the `discord` action of sprk-forge's `/cheat/title`; servers without it count as wearing no titles.
+Names and colours come from the game server (sprk-forge's `server/tables/TitleCatalog.json`), so a new, renamed or recoloured title needs no change to the bot: it updates the roles it already made within a minute, and undoes a name, colour or separate listing changed by hand in Discord. If servers disagree, the first one in `TITLE_SERVERS` (or `GAME_SERVERS`) counts; a title in no server's list gets no role, and while no server sends a list the roles stay as they are. The game servers need the `discord` action of sprk-forge's `/cheat/title`; servers without it count as wearing no titles.
 
 ## Docker data folder
 
