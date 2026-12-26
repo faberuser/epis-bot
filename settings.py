@@ -133,6 +133,18 @@ def _game_servers():
     return servers
 
 
+def _events_server():
+    """The game server whose events are shown: EVENTS_SERVER's, or the first one."""
+    name = os.getenv("EVENTS_SERVER", "").strip()
+    if not name:
+        return GAME_SERVERS[0] if GAME_SERVERS else None
+    for server in GAME_SERVERS:
+        if server.name.casefold() == name.casefold():
+            return server
+    known = ", ".join(server.name for server in GAME_SERVERS) or "none are set"
+    raise ValueError(f"EVENTS_SERVER {name!r} is not a GAME_SERVERS name ({known})")
+
+
 def _integer(name, default, *, minimum=0, maximum=None):
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -253,6 +265,10 @@ VERIFY_MIN_ACCOUNT_AGE_DAYS = _integer("VERIFY_MIN_ACCOUNT_AGE_DAYS", 30)
 VERIFY_COOLDOWN_HOURS = _cooldown_hours()
 # Game servers whose accounts members create and link through the bot.
 GAME_SERVERS = _game_servers()
+# In-game events shown as scheduled events of one Discord server; a blank guild ID disables them.
+EVENTS_GUILD_ID = _integer("EVENTS_GUILD_ID", 0)
+EVENTS_SERVER = _events_server()
+EVENTS_POLL_MINUTES = _integer("EVENTS_POLL_MINUTES", 30, minimum=5, maximum=1440)
 
 
 def _title_servers():

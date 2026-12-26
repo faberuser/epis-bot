@@ -14,6 +14,7 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss, `gm conquest battle [guild]` to open Guild Conquest's battle now (optionally registering a guild; `gm conquest apply [<n>h]` reopens registration, `gm conquest auto` returns to the weekly calendar), `gm guild-reset <guild> [all|raid|conquest]` to restore a guild's Guild Raid/Conquest bosses to full HP, and `gm guild-ticket <raid|conquest> <amount> <account ID | username | guild:<name or ID>>` to add Guild Raid tickets or Conquest keys to a player or every member of a guild, and `gm shakmeh-ticket <amount> <target>` / `gm eclipse-ticket <amount> <target>` for Devourer Shakmeh tickets and Eclipse keys (same targets; may go past the normal cap).
 - New-member verification: a timed English test, typed reading questions and a rules/install quiz before members see the server.
 - Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`, or the same commands as `e.account <verify|create|link|list|delete|reset-password>`. The prefix commands that take a password, ask for confirmation or show accounts answer with a button only that member can press, which opens the same private form or reply.
+- In-game events as Discord scheduled events: festivals, the Challenge Raid boss and the World Boss of one game server, with banners, added, updated and removed as the game changes.
 - `e.say [#channel] <text>` for members with Manage Server: post as the bot, with Discord markdown and line breaks kept as typed, or from an attached `.md`/`.txt` file (longer text is split into several messages). `e.say-edit <message link> <new text>` (or with a file attached) edits a message the bot posted. Neither ever pings.
 - `e.clear-invites` for members with Manage Server: delete every invite link of the server after confirming with a button. The bot needs Manage Server too; the vanity URL is left alone.
 
@@ -76,6 +77,9 @@ All settings come from environment variables. For local development, `settings.p
 | `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
 | `GAME_SERVERS`           | JSON list of game servers for `/account`, e.g. `[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]`: each server's private GM listener and `SPRK_GM_KEY`, plus an optional `"max_accounts"`: accounts per member on that server. Blank uses `GM_SERVER` and `GM_KEY` as one server. Needs verification. |
 | `GAME_MAX_ACCOUNTS`      | Game accounts per member on servers whose `GAME_SERVERS` entry has no `"max_accounts"`. Default 2. |
+| `EVENTS_GUILD_ID`        | Discord server where in-game events are shown as scheduled events. Blank disables them. |
+| `EVENTS_SERVER`          | Game server the events follow: a `name` from `GAME_SERVERS`. Blank uses the first one. |
+| `EVENTS_POLL_MINUTES`    | Minutes between checks of the game's events, 5 to 1440. Default 30. |
 | `SHAME_CHANNEL_ID`       | Optional public Hall of Shame channel for new game bans; see [Game accounts](#game-accounts). Blank disables it. |
 | `SHAME_STAFF_CHANNEL_ID` | Optional staff-only channel for the same bans with the accounts and members each one reached, and for security alerts. Blank disables it. |
 | `SHAME_ALERT_KINDS`      | Security flag kinds posted to the staff channel, comma separated; defaults to `honeypot,decoy`, and `none` turns alerts off. |
@@ -157,6 +161,12 @@ The four weekly rank 1 titles (Titanfall, Arena Champion, Victory Sovereign and 
 The bot needs **Manage Roles**, with its role above the title roles. It places each new role once, below `TITLE_ROLES_BELOW`; you can move the roles afterwards. A member's name takes the colour of their highest coloured role, and they are listed under their highest separately shown role, so put title roles below staff roles to keep those as they are. Title roles have no permissions and can't be mentioned, and only the bot should give them: it removes one given by hand. The bot never touches a role it didn't make; it keeps their IDs in `title_roles.json` beside the question bank. Turning `TITLE_ROLES` off leaves the roles as they are; delete them by hand if you no longer want them.
 
 Names and colours come from the game server (sprk-forge's `server/tables/TitleCatalog.json`), so a new, renamed or recoloured title needs no change to the bot: it updates the roles it already made within a minute, and undoes a name, colour or separate listing changed by hand in Discord. If servers disagree, the first one in `TITLE_SERVERS` (or `GAME_SERVERS`) counts; a title in no server's list gets no role, and while no server sends a list the roles stay as they are. The game servers need the `discord` action of sprk-forge's `/cheat/title`; servers without it count as wearing no titles.
+
+### In-game events
+
+With `EVENTS_GUILD_ID` set, the bot shows what the game server lists as current and upcoming (this and next week's Challenge Raid and World Boss, and festivals starting within a week) as scheduled events, and checks for changes every `EVENTS_POLL_MINUTES`. Give the bot **Create Events** in that Discord server.
+
+Names, texts, times and banners all come from the game server (sprk-forge `/cheat/events` and `/cheat/event-banner`; see "Discord events" in its `server/README.md`), so new events and bosses need no bot update. The bot only touches events it created. If a moderator deletes one of them, it stays deleted for that run. While the game server is unreachable nothing changes. The record of created events is `data/events/scheduled.json`.
 
 ## Docker data folder
 
