@@ -17,6 +17,8 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - Player surveys answered in Discord, with a reward mailed to the member's game account; see [Surveys](#surveys).
 - In-game events as Discord scheduled events: festivals, the Challenge Raid boss and the World Boss of one game server, with banners, added, updated and removed as the game changes.
 - `e.say [#channel] <text>` for members with Manage Server: post as the bot, with Discord markdown and line breaks kept as typed, or from an attached `.md`/`.txt` file (longer text is split into several messages). `e.say-edit <message link> <new text>` (or with a file attached) edits a message the bot posted. Neither ever pings.
+- `e.summarize <count>` (or `/summarize`) for members with Pin Messages: an AI summary of the channel's latest messages, 1000 at most, bots' messages left out. The messages are sent to Google's Gemini API, which on the free tier may use them to improve Google's products. Needs `GEMINI_API_KEY`.
+- `e.honeypot on [#channel] [#log-channel]` for members with Manage Server: a trap for hacked accounts that post scam links everywhere. After you confirm, the bot posts a warning there, then bans anyone who sends a message in it and deletes what they sent in the server in the last hour. Bots and moderators (Manage Server, Manage Messages, Pin Messages, Timeout, Kick or Ban Members, unless @everyone has it) are left alone. `e.honeypot off [#channel]` turns it off. The bot needs Ban Members and a role above the members'.
 - `e.clear-invites` for members with Manage Server: delete every invite link of the server after confirming with a button. The bot needs Manage Server too; the vanity URL is left alone.
 
 ## Installations
@@ -88,6 +90,8 @@ All settings come from environment variables. For local development, `settings.p
 | `TITLE_SERVERS`          | Names from `GAME_SERVERS` whose titles count for title roles, comma separated, e.g. `Grinding`. Blank uses all of them. |
 | `TITLE_ROLES_BELOW`      | ID of the role new title roles are placed below. Blank uses the bot's own role. |
 | `SURVEY_REWARD_SERVERS`  | Names from `GAME_SERVERS` that pay survey rewards, comma separated, e.g. `Grinding`. Blank uses all of them; see [Surveys](#surveys). |
+| `GEMINI_API_KEY`         | [Gemini API key](https://aistudio.google.com) for `summarize`. Blank disables the command. |
+| `SUMMARY_MODEL`          | Gemini model that writes the summaries; defaults to `gemini-3.5-flash-lite`. |
 
 ## Balance board
 

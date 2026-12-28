@@ -284,3 +284,6 @@ def _named_servers(variable):
 TITLE_SERVERS = _named_servers("TITLE_SERVERS")
 # Game servers that pay the rewards of surveys.
 SURVEY_REWARD_SERVERS = _named_servers("SURVEY_REWARD_SERVERS")
+# The `summarize` command: a Gemini API key (blank disables it) and the model it asks.
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "").strip() or "gemini-3.5-flash-lite"

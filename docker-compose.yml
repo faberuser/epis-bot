@@ -54,6 +54,8 @@ services:
       TITLE_SERVERS: ${TITLE_SERVERS:-}
       TITLE_ROLES_BELOW: ${TITLE_ROLES_BELOW:-}
       SURVEY_REWARD_SERVERS: ${SURVEY_REWARD_SERVERS:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      SUMMARY_MODEL: ${SUMMARY_MODEL:-}
     volumes:
       # Host folder for runtime data, including the private verification bank at
       # data/verify/questions.json. Must be owned by the bot's user: chown -R 10001:10001
