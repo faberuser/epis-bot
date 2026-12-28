@@ -178,7 +178,7 @@ Names, texts, times and banners all come from the game server (sprk-forge `/chea
 
 Verified members answer surveys in Discord and get the reward by mail in the game. Surveys need the verification settings; rewards also need `GAME_SERVERS`.
 
-Members with Manage Server in the verification server use:
+Members with Pin Messages in the verification server use:
 
 1. `e.survey example`: sends an example file to edit.
 2. `e.survey create` with the edited file attached: checks it, including the reward on every reward server, and gives the survey a number.
