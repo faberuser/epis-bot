@@ -271,14 +271,16 @@ EVENTS_SERVER = _events_server()
 EVENTS_POLL_MINUTES = _integer("EVENTS_POLL_MINUTES", 30, minimum=5, maximum=1440)
 
 
-def _title_servers():
-    """The GAME_SERVERS entries named in TITLE_SERVERS, or all of them when it's blank."""
-    names = [name.strip().casefold() for name in os.getenv("TITLE_SERVERS", "").split(",") if name.strip()]
+def _named_servers(variable):
+    """The GAME_SERVERS entries named in the variable, or all of them when it's blank."""
+    names = [name.strip().casefold() for name in os.getenv(variable, "").split(",") if name.strip()]
     unknown = set(names) - {server.name.casefold() for server in GAME_SERVERS}
     if unknown:
-        raise ValueError(f"TITLE_SERVERS names servers that are not in GAME_SERVERS: {', '.join(sorted(unknown))}")
+        raise ValueError(f"{variable} names servers that are not in GAME_SERVERS: {', '.join(sorted(unknown))}")
     return [server for server in GAME_SERVERS if not names or server.name.casefold() in names]
 
 
 # Game servers whose worn titles become Discord roles.
-TITLE_SERVERS = _title_servers()
+TITLE_SERVERS = _named_servers("TITLE_SERVERS")
+# Game servers that pay the rewards of surveys.
+SURVEY_REWARD_SERVERS = _named_servers("SURVEY_REWARD_SERVERS")

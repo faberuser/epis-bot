@@ -14,6 +14,7 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss, `gm conquest battle [guild]` to open Guild Conquest's battle now (optionally registering a guild; `gm conquest apply [<n>h]` reopens registration, `gm conquest auto` returns to the weekly calendar), `gm guild-reset <guild> [all|raid|conquest]` to restore a guild's Guild Raid/Conquest bosses to full HP, and `gm guild-ticket <raid|conquest> <amount> <account ID | username | guild:<name or ID>>` to add Guild Raid tickets or Conquest keys to a player or every member of a guild, and `gm shakmeh-ticket <amount> <target>` / `gm eclipse-ticket <amount> <target>` for Devourer Shakmeh tickets and Eclipse keys (same targets; may go past the normal cap).
 - New-member verification: a timed English test, typed reading questions and a rules/install quiz before members see the server.
 - Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`, or the same commands as `e.account <verify|create|link|list|delete|reset-password>`. The prefix commands that take a password, ask for confirmation or show accounts answer with a button only that member can press, which opens the same private form or reply.
+- Player surveys answered in Discord, with a reward mailed to the member's game account; see [Surveys](#surveys).
 - In-game events as Discord scheduled events: festivals, the Challenge Raid boss and the World Boss of one game server, with banners, added, updated and removed as the game changes.
 - `e.say [#channel] <text>` for members with Manage Server: post as the bot, with Discord markdown and line breaks kept as typed, or from an attached `.md`/`.txt` file (longer text is split into several messages). `e.say-edit <message link> <new text>` (or with a file attached) edits a message the bot posted. Neither ever pings.
 - `e.clear-invites` for members with Manage Server: delete every invite link of the server after confirming with a button. The bot needs Manage Server too; the vanity URL is left alone.
@@ -86,6 +87,7 @@ All settings come from environment variables. For local development, `settings.p
 | `TITLE_ROLES`            | `1` gives linked members a coloured role for the title they wear in the game; see [Title roles](#title-roles). Default `0`. |
 | `TITLE_SERVERS`          | Names from `GAME_SERVERS` whose titles count for title roles, comma separated, e.g. `Grinding`. Blank uses all of them. |
 | `TITLE_ROLES_BELOW`      | ID of the role new title roles are placed below. Blank uses the bot's own role. |
+| `SURVEY_REWARD_SERVERS`  | Names from `GAME_SERVERS` that pay survey rewards, comma separated, e.g. `Grinding`. Blank uses all of them; see [Surveys](#surveys). |
 
 ## Balance board
 
@@ -167,6 +169,30 @@ Names, colours and icons come from the game server (sprk-forge's `server/tables/
 With `EVENTS_GUILD_ID` set, the bot shows what the game server lists as current and upcoming (this and next week's Challenge Raid and World Boss, and festivals starting within a week) as scheduled events, and checks for changes every `EVENTS_POLL_MINUTES`. Give the bot **Create Events** in that Discord server.
 
 Names, texts, times and banners all come from the game server (sprk-forge `/cheat/events` and `/cheat/event-banner`; see "Discord events" in its `server/README.md`), so new events and bosses need no bot update. The bot only touches events it created. If a moderator deletes one of them, it stays deleted for that run. While the game server is unreachable nothing changes. The record of created events is `data/events/scheduled.json`.
+
+## Surveys
+
+Verified members answer surveys in Discord and get the reward by mail in the game. Surveys need the verification settings; rewards also need `GAME_SERVERS`.
+
+Members with Manage Server in the verification server use:
+
+1. `e.survey example`: sends an example file to edit.
+2. `e.survey create` with the edited file attached: checks it, including the reward on every reward server, and gives the survey a number.
+3. `e.survey post <id> [#channel]`: posts the survey with its button.
+4. `e.survey results <id>`: sends you a summary and a CSV of every answer by DM. `e.survey list` shows how many answered.
+5. `e.survey close <id>`: stops answers (`open` allows them again). Members who finished can still get their reward.
+
+A created survey can't be changed; create a new one instead. The file is JSON:
+
+- `title`, and optionally `description`.
+- `questions`: 1 to 50, each with `text`, `type` and optionally `"required": false`. Types: `choice` (one of `options`), `multiple` (several of `options`), `scale` (`from` and `to`, optionally named with `low` and `high`) and `text` (`"long": true` for a large box).
+- `reward` (optional): `gem` (rubies), `items` such as `["ITEM_CODE:5"]`, or both. `label` is what members are told they get, required with items. `days` is how long the mail can be claimed (30 by default); `title` and `content` are the mail's text.
+
+Each member answers once, and members are told that the team sees their answers with their Discord name. Every page is saved, so they can stop and press the button again later.
+
+The reward is paid once per member on **each** server in `SURVEY_REWARD_SERVERS` (all of `GAME_SERVERS` when blank), to a linked account that has entered the game. A member with several accounts on a server picks one. Without an account, or when a server can't be reached, they press the survey's button again later. The game server keeps its own record, so nobody is paid twice, even after deleting an account. The game servers need the `discord` and `check` actions of sprk-forge's `/cheat/mail`; `survey create` refuses a reward while a listed server lacks them.
+
+Surveys, answers and rewards are kept in `data/surveys/surveys.sqlite3`.
 
 ## Docker data folder
 
