@@ -1,6 +1,6 @@
 """Player surveys in Discord, rewarded with mail in the game.
 
-Staff (Manage Server) upload a survey as a JSON file with `survey create` and put
+Staff (Pin Messages) upload a survey as a JSON file with `survey create` and put
 its button in a channel with `survey post`. Verified members answer in Discord
 forms, a page of up to five questions at a time. Each page is saved, so a member
 can stop and go on later, also after a bot restart.
@@ -172,7 +172,7 @@ class Surveys(commands.Cog):
             ctx.guild is not None
             and ctx.guild.id == settings.VERIFY_GUILD_ID
             and isinstance(ctx.author, discord.Member)
-            and ctx.author.guild_permissions.manage_guild
+            and ctx.author.guild_permissions.pin_messages
         )
 
     # Answering
