@@ -44,9 +44,18 @@ services:
       VERIFY_COOLDOWN_HOURS: ${VERIFY_COOLDOWN_HOURS:-}
       GAME_SERVERS: ${GAME_SERVERS:-}
       GAME_MAX_ACCOUNTS: ${GAME_MAX_ACCOUNTS:-2}
+      EVENTS_GUILD_ID: ${EVENTS_GUILD_ID:-}
+      EVENTS_SERVER: ${EVENTS_SERVER:-}
+      EVENTS_POLL_MINUTES: ${EVENTS_POLL_MINUTES:-30}
       SHAME_CHANNEL_ID: ${SHAME_CHANNEL_ID:-}
       SHAME_STAFF_CHANNEL_ID: ${SHAME_STAFF_CHANNEL_ID:-}
       SHAME_ALERT_KINDS: ${SHAME_ALERT_KINDS:-}
+      TITLE_ROLES: ${TITLE_ROLES:-0}
+      TITLE_SERVERS: ${TITLE_SERVERS:-}
+      TITLE_ROLES_BELOW: ${TITLE_ROLES_BELOW:-}
+      SURVEY_REWARD_SERVERS: ${SURVEY_REWARD_SERVERS:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      SUMMARY_MODEL: ${SUMMARY_MODEL:-}
     volumes:
       # Host folder for runtime data, including the private verification bank at
       # data/verify/questions.json. Must be owned by the bot's user: chown -R 10001:10001

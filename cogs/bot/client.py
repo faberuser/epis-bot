@@ -174,6 +174,8 @@ class Info(commands.Cog):
                 "`choose <first option | second option | ...>`: Randomly picks from the given list.\n"
                 "`versions`: Lists the available game datasets.\n"
                 "`language <code/reset>`: Saves your preferred game-data language.\n"
+                "`summarize <count>`: Summarizes this channel's latest messages (requires Pin Messages).\n"
+                "`honeypot <on/off>`: Bans whoever posts in a trap channel (requires Manage Server).\n"
                 "`prefix <prefix>`: Changes this server's prefixes (requires Manage Server).\n"
                 "`help <command>`: Shows command syntax and details.\n\n"
             ),

@@ -14,7 +14,11 @@ Game data in `kingsraid-data/` is supplied by a Git submodule, with SPRK as the 
 - GM commands for sprk testers in one configured channel, e.g. `gm world-boss protianus 48` to force a World Boss, `gm conquest battle [guild]` to open Guild Conquest's battle now (optionally registering a guild; `gm conquest apply [<n>h]` reopens registration, `gm conquest auto` returns to the weekly calendar), `gm guild-reset <guild> [all|raid|conquest]` to restore a guild's Guild Raid/Conquest bosses to full HP, and `gm guild-ticket <raid|conquest> <amount> <account ID | username | guild:<name or ID>>` to add Guild Raid tickets or Conquest keys to a player or every member of a guild, and `gm shakmeh-ticket <amount> <target>` / `gm eclipse-ticket <amount> <target>` for Devourer Shakmeh tickets and Eclipse keys (same targets; may go past the normal cap).
 - New-member verification: a timed English test, typed reading questions and a rules/install quiz before members see the server.
 - Game accounts linked to Discord: verified members create, link and delete their sprk accounts with `/account`, or the same commands as `e.account <verify|create|link|list|delete|reset-password>`. The prefix commands that take a password, ask for confirmation or show accounts answer with a button only that member can press, which opens the same private form or reply.
+- Player surveys answered in Discord, with a reward mailed to the member's game account; see [Surveys](#surveys).
+- In-game events as Discord scheduled events: festivals, the Challenge Raid boss and the World Boss of one game server, with banners, added, updated and removed as the game changes.
 - `e.say [#channel] <text>` for members with Manage Server: post as the bot, with Discord markdown and line breaks kept as typed, or from an attached `.md`/`.txt` file (longer text is split into several messages). `e.say-edit <message link> <new text>` (or with a file attached) edits a message the bot posted. Neither ever pings.
+- `e.summarize <count>` (or `/summarize`) for members with Pin Messages: an AI summary of the channel's latest messages, 1000 at most, bots' messages left out. The messages are sent to Google's Gemini API, which on the free tier may use them to improve Google's products. Needs `GEMINI_API_KEY`.
+- `e.honeypot on [#channel] [#log-channel]` for members with Manage Server: a trap for hacked accounts that post scam links everywhere. After you confirm, the bot posts a warning there, then bans anyone who sends a message in it and deletes what they sent in the server in the last hour. Bots and moderators (Manage Server, Manage Messages, Pin Messages, Timeout, Kick or Ban Members, unless @everyone has it) are left alone. `e.honeypot off [#channel]` turns it off. The bot needs Ban Members and a role above the members'.
 - `e.clear-invites` for members with Manage Server: delete every invite link of the server after confirming with a button. The bot needs Manage Server too; the vanity URL is left alone.
 
 ## Installations
@@ -76,9 +80,18 @@ All settings come from environment variables. For local development, `settings.p
 | `VERIFY_COOLDOWN_HOURS`  | Wait after each failure, e.g. `24,72,168`; the last value repeats for later failures.                                                                                 |
 | `GAME_SERVERS`           | JSON list of game servers for `/account`, e.g. `[{"name": "Grinding", "address": "192.168.1.27:8082", "key": "..."}]`: each server's private GM listener and `SPRK_GM_KEY`, plus an optional `"max_accounts"`: accounts per member on that server. Blank uses `GM_SERVER` and `GM_KEY` as one server. Needs verification. |
 | `GAME_MAX_ACCOUNTS`      | Game accounts per member on servers whose `GAME_SERVERS` entry has no `"max_accounts"`. Default 2. |
+| `EVENTS_GUILD_ID`        | Discord server where in-game events are shown as scheduled events. Blank disables them. |
+| `EVENTS_SERVER`          | Game server the events follow: a `name` from `GAME_SERVERS`. Blank uses the first one. |
+| `EVENTS_POLL_MINUTES`    | Minutes between checks of the game's events, 5 to 1440. Default 30. |
 | `SHAME_CHANNEL_ID`       | Optional public Hall of Shame channel for new game bans; see [Game accounts](#game-accounts). Blank disables it. |
 | `SHAME_STAFF_CHANNEL_ID` | Optional staff-only channel for the same bans with the accounts and members each one reached, and for security alerts. Blank disables it. |
 | `SHAME_ALERT_KINDS`      | Security flag kinds posted to the staff channel, comma separated; defaults to `honeypot,decoy`, and `none` turns alerts off. |
+| `TITLE_ROLES`            | `1` gives linked members a coloured role for the title they wear in the game; see [Title roles](#title-roles). Default `0`. |
+| `TITLE_SERVERS`          | Names from `GAME_SERVERS` whose titles count for title roles, comma separated, e.g. `Grinding`. Blank uses all of them. |
+| `TITLE_ROLES_BELOW`      | ID of the role new title roles are placed below. Blank uses the bot's own role. |
+| `SURVEY_REWARD_SERVERS`  | Names from `GAME_SERVERS` that pay survey rewards, comma separated, e.g. `Grinding`. Blank uses all of them; see [Surveys](#surveys). |
+| `GEMINI_API_KEY`         | [Gemini API key](https://aistudio.google.com) for `summarize`. Blank disables the command. |
+| `SUMMARY_MODEL`          | Gemini model that writes the summaries; defaults to `gemini-3.5-flash-lite`. |
 
 ## Balance board
 
@@ -144,6 +157,46 @@ The staff channel also gets security alerts within a minute: each new game-serve
 Moderators (Manage Roles) have `/account-admin`: `list <user>`, `whois <server> <username>`, `exempt <server> <username> <reason>` for moderator and test accounts that should skip the Discord checks, `unexempt`, and `status`.
 
 `/account` and `/account-admin` are the bot's only slash commands besides the general ones: after deploying, the bot owner runs `e.sync` (or `e.sync global`) once so Discord shows them. The `gm` and `verify` commands are prefix commands only (`e.gm …`, `e.verify …`).
+
+### Title roles
+
+With `TITLE_ROLES=1`, a member linked to a game account gets a role with the name, colour and icon of the title they wear in the game, within a minute. If they have several accounts, on any of the servers in `TITLE_SERVERS` (all of `GAME_SERVERS` when blank), the title they put on **last** counts, so members choose what Discord shows by equipping it. Taking that title off shows the one another account still wears; wearing none removes the role. Banned accounts and suspended members show nothing.
+
+The four weekly rank 1 titles (Titanfall, Arena Champion, Victory Sovereign and Velkazar's Doom) are shown apart from other members in the member list and leave with the title when the week ends. The bot makes those four roles when it starts; every other title role is made when someone first wears the title and deleted after a week without anyone wearing it (sooner when the server nears Discord's limit of 250 roles).
+
+The bot needs **Manage Roles**, with its role above the title roles. It places each new role once, below `TITLE_ROLES_BELOW`; you can move the roles afterwards. A member's name takes the colour of their highest coloured role, and they are listed under their highest separately shown role, so put title roles below staff roles to keep those as they are. Title roles have no permissions and can't be mentioned, and only the bot should give them: it removes one given by hand. The bot never touches a role it didn't make; it keeps their IDs in `title_roles.json` beside the question bank. Turning `TITLE_ROLES` off leaves the roles as they are; delete them by hand if you no longer want them.
+
+Names, colours and icons come from the game server (sprk-forge's `server/tables/TitleCatalog.json` and `TitleIcons/`), so a new or changed title needs no change to the bot: it updates the roles it already made within a minute, and undoes a name, colour or separate listing changed by hand in Discord. Icons need a Discord server with role icons (boost level 2); without them, or with a game server that sends none, roles have only a name and colour. Discord shows the icon of a member's highest role that has one, next to their name. If servers disagree, the first one in `TITLE_SERVERS` (or `GAME_SERVERS`) counts; a title in no server's list gets no role, and while no server sends a list the roles stay as they are. The game servers need the `discord` action of sprk-forge's `/cheat/title`; servers without it count as wearing no titles.
+
+### In-game events
+
+With `EVENTS_GUILD_ID` set, the bot shows what the game server lists as current and upcoming (this and next week's Challenge Raid and World Boss, and festivals starting within a week) as scheduled events, and checks for changes every `EVENTS_POLL_MINUTES`. Give the bot **Create Events** in that Discord server.
+
+Names, texts, times and banners all come from the game server (sprk-forge `/cheat/events` and `/cheat/event-banner`; see "Discord events" in its `server/README.md`), so new events and bosses need no bot update. The bot only touches events it created. If a moderator deletes one of them, it stays deleted for that run. While the game server is unreachable nothing changes. The record of created events is `data/events/scheduled.json`.
+
+## Surveys
+
+Verified members answer surveys in Discord and get the reward by mail in the game. Surveys need the verification settings; rewards also need `GAME_SERVERS`.
+
+Members with Manage Server in the verification server use:
+
+1. `e.survey example`: sends an example file to edit.
+2. `e.survey create` with the edited file attached: checks it, including the reward on every reward server, and gives the survey a number.
+3. `e.survey post <id> [#channel]`: posts the survey with its button.
+4. `e.survey results <id>`: sends you a summary and a CSV of every answer by DM. `e.survey list` shows how many answered.
+5. `e.survey close <id>`: stops answers (`open` allows them again). Members who finished can still get their reward.
+
+A created survey can't be changed; create a new one instead. The file is JSON:
+
+- `title`, and optionally `description`.
+- `questions`: 1 to 50, each with `text`, `type` and optionally `"required": false`. Types: `choice` (one of `options`), `multiple` (several of `options`), `scale` (`from` and `to`, optionally named with `low` and `high`) and `text` (`"long": true` for a large box).
+- `reward` (optional): `gem` (rubies), `items` such as `["ITEM_CODE:5"]`, or both. `label` is what members are told they get, required with items. `days` is how long the mail can be claimed (30 by default); `title` and `content` are the mail's text.
+
+Each member answers once, and members are told that the team sees their answers with their Discord name. Every page is saved, so they can stop and press the button again later.
+
+The reward is paid once per member on **each** server in `SURVEY_REWARD_SERVERS` (all of `GAME_SERVERS` when blank), to a linked account that has entered the game. A member with several accounts on a server picks one. Without an account, or when a server can't be reached, they press the survey's button again later. The game server keeps its own record, so nobody is paid twice, even after deleting an account. The game servers need the `discord` and `check` actions of sprk-forge's `/cheat/mail`; `survey create` refuses a reward while a listed server lacks them.
+
+Surveys, answers and rewards are kept in `data/surveys/surveys.sqlite3`.
 
 ## Docker data folder
 

@@ -133,6 +133,18 @@ def _game_servers():
     return servers
 
 
+def _events_server():
+    """The game server whose events are shown: EVENTS_SERVER's, or the first one."""
+    name = os.getenv("EVENTS_SERVER", "").strip()
+    if not name:
+        return GAME_SERVERS[0] if GAME_SERVERS else None
+    for server in GAME_SERVERS:
+        if server.name.casefold() == name.casefold():
+            return server
+    known = ", ".join(server.name for server in GAME_SERVERS) or "none are set"
+    raise ValueError(f"EVENTS_SERVER {name!r} is not a GAME_SERVERS name ({known})")
+
+
 def _integer(name, default, *, minimum=0, maximum=None):
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -203,6 +215,10 @@ SHAME_ALERT_KINDS = [
     for kind in (os.getenv("SHAME_ALERT_KINDS", "").strip() or "honeypot,decoy").split(",")
     if kind.strip() and kind.strip().lower() != "none"
 ]
+# Roles for the titles members wear in the game: 1 turns them on. New ones go below
+# TITLE_ROLES_BELOW, a role ID; blank uses the bot's own role.
+TITLE_ROLES = _integer("TITLE_ROLES", 0, maximum=1) == 1
+TITLE_ROLES_BELOW = _integer("TITLE_ROLES_BELOW", 0)
 VERIFY_ENABLED = bool(VERIFY_GUILD_ID and VERIFY_MEMBER_ROLE_ID)
 # The private question bank: uploaded to the data volume, never committed.
 VERIFY_QUESTIONS_PATH = _project_path(
@@ -249,3 +265,25 @@ VERIFY_MIN_ACCOUNT_AGE_DAYS = _integer("VERIFY_MIN_ACCOUNT_AGE_DAYS", 30)
 VERIFY_COOLDOWN_HOURS = _cooldown_hours()
 # Game servers whose accounts members create and link through the bot.
 GAME_SERVERS = _game_servers()
+# In-game events shown as scheduled events of one Discord server; a blank guild ID disables them.
+EVENTS_GUILD_ID = _integer("EVENTS_GUILD_ID", 0)
+EVENTS_SERVER = _events_server()
+EVENTS_POLL_MINUTES = _integer("EVENTS_POLL_MINUTES", 30, minimum=5, maximum=1440)
+
+
+def _named_servers(variable):
+    """The GAME_SERVERS entries named in the variable, or all of them when it's blank."""
+    names = [name.strip().casefold() for name in os.getenv(variable, "").split(",") if name.strip()]
+    unknown = set(names) - {server.name.casefold() for server in GAME_SERVERS}
+    if unknown:
+        raise ValueError(f"{variable} names servers that are not in GAME_SERVERS: {', '.join(sorted(unknown))}")
+    return [server for server in GAME_SERVERS if not names or server.name.casefold() in names]
+
+
+# Game servers whose worn titles become Discord roles.
+TITLE_SERVERS = _named_servers("TITLE_SERVERS")
+# Game servers that pay the rewards of surveys.
+SURVEY_REWARD_SERVERS = _named_servers("SURVEY_REWARD_SERVERS")
+# The `summarize` command: a Gemini API key (blank disables it) and the model it asks.
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "").strip() or "gemini-3.5-flash-lite"

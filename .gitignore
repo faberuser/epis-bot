@@ -3,10 +3,13 @@ data/steam/
 data/twitter/
 data/github/
 data/prefixes.json
+data/honeypots.json
 data/user_preferences.json*
 data/user_preferences.sqlite3*
 # Private verification question bank and records; upload to the host by hand.
 data/verify/
+# Surveys with members' answers.
+data/surveys/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
