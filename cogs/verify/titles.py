@@ -4,8 +4,9 @@ Every minute the bot asks each game server in TITLE_SERVERS which title every
 linked member put on last, on any of their accounts (`discord` on
 /cheat/title). The latest one of all servers becomes the member's role; taking
 it off shows the title another account still wears, or none. The same answer has
-each title's name and colour (`Catalog`); when the server's list changes, the bot
-renames and recolours the role it already made. Where servers disagree, the
+each title's name, colour and icon version (`Catalog`); when the server's list changes,
+the bot renames and recolours the role it already made and gives it the new icon. Icons
+need a Discord server with role icons (boost level 2). Where servers disagree, the
 first in TITLE_SERVERS counts. The weekly rank 1 titles (`rank_one`) are listed
 apart from other members; the bot makes those roles at the start and keeps
 them. The other roles are made when someone first wears the title and deleted
@@ -18,6 +19,8 @@ the bot's role. Title roles have no permissions and can't be mentioned.
 """
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import time
@@ -44,14 +47,18 @@ class Titles(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.servers = {config.name: GMClient(config.address, config.key) for config in settings.TITLE_SERVERS}
-        # Each title's name, colour and `rank_one`, from the servers' last answers.
+        # Each title's name, colour, `icon` and `rank_one`, from the servers' last answers.
         self.catalog: dict[str, dict] = {}
+        # The server each title's entry comes from.
+        self.sources: dict[str, str] = {}
         # Each server's last answer, used while it can't be reached.
         self.answers: dict[str, dict] = {}
         # The bot's roles by title, when each was last worn, and those still to be moved into place.
         self.roles: dict[str, int] = {}
         self.worn: dict[str, float] = {}
         self.unplaced: list[int] = []
+        # The icon version each role was given.
+        self.icons: dict[str, str] = {}
         self.warned: set[str] = set()
         self.load()
 
@@ -67,12 +74,14 @@ class Titles(commands.Cog):
         except FileNotFoundError:
             return
         self.roles, self.worn, self.unplaced = state["roles"], state["worn"], state["unplaced"]
+        self.icons = state.get("icons", {})
 
     def save(self):
         STATE.parent.mkdir(parents=True, exist_ok=True)
         temporary = STATE.with_suffix(".tmp")
         temporary.write_text(
-            json.dumps({"roles": self.roles, "worn": self.worn, "unplaced": self.unplaced}), encoding="utf-8"
+            json.dumps({"roles": self.roles, "worn": self.worn, "unplaced": self.unplaced, "icons": self.icons}),
+            encoding="utf-8",
         )
         temporary.replace(STATE)
 
@@ -97,10 +106,11 @@ class Titles(commands.Cog):
                     log.warning("Could not fetch worn titles from %s: %s", name, error)
         if len(self.answers) < len(self.servers):
             return False
-        self.catalog = {}
+        self.catalog, self.sources = {}, {}
         for name in self.servers:
             for title, entry in (self.answers[name].get("Catalog") or {}).items():
-                self.catalog.setdefault(title, entry)
+                if title not in self.catalog:
+                    self.catalog[title], self.sources[title] = entry, name
         if not self.catalog:
             # Without names every role would be taken away.
             self.warn_once("No game server sends a title list yet; title roles stay as they are.")
@@ -126,6 +136,33 @@ class Titles(commands.Cog):
     def rank_one(self, title: str) -> bool:
         return bool(self.catalog.get(title, {}).get("rank_one"))
 
+    async def new_icon(self, guild: discord.Guild, title: str, role: discord.Role | None = None) -> dict:
+        """`display_icon` for a role that doesn't have the title's icon yet; else nothing.
+
+        An icon that can't be fetched now is tried again the next minute."""
+        if "ROLE_ICONS" not in guild.features:
+            self.warn_once("This Discord server has no role icons (boost level 2); title roles get none.")
+            return {}
+        version = self.catalog[title].get("icon")
+        if version is None:
+            return {"display_icon": None} if role is not None and title in self.icons else {}
+        if role is not None and role.icon is not None and self.icons.get(title) == version:
+            return {}
+        try:
+            answer = await self.servers[self.sources[title]].post(PATH, {"Action": "discord-icon", "Title": title})
+            return {"display_icon": base64.b64decode(answer["Image"], validate=True)}
+        except (GMError, KeyError, binascii.Error) as error:
+            log.warning("Could not fetch the icon of title %s: %s", title, error)
+            return {}
+
+    def remember_icon(self, title: str, icon: dict):
+        if icon:
+            if icon["display_icon"] is None:
+                self.icons.pop(title, None)
+            else:
+                self.icons[title] = self.catalog[title]["icon"]
+            self.save()
+
     async def delete(self, guild: discord.Guild, title: str, reason: str):
         role = guild.get_role(self.roles[title])
         if role is not None:
@@ -133,6 +170,7 @@ class Titles(commands.Cog):
         self.unplaced = [role_id for role_id in self.unplaced if role_id != self.roles[title]]
         del self.roles[title]
         self.worn.pop(title, None)
+        self.icons.pop(title, None)
         self.save()
 
     async def clean_up(self, guild: discord.Guild, used: set[str], needed: int) -> int:
@@ -154,6 +192,7 @@ class Titles(commands.Cog):
 
     async def create(self, guild: discord.Guild, title: str) -> discord.Role:
         entry = self.catalog[title]
+        icon = await self.new_icon(guild, title)
         role = await guild.create_role(
             name=entry["name"],
             colour=discord.Colour.from_str(entry["colour"]),
@@ -161,25 +200,30 @@ class Titles(commands.Cog):
             hoist=self.rank_one(title),
             mentionable=False,
             reason=REASON,
+            **icon,
         )
         self.roles[title] = role.id
         self.worn[title] = time.time()
         self.unplaced.append(role.id)
+        self.icons.pop(title, None)
+        self.remember_icon(title, icon)
         self.save()
         return role
 
     async def restyle(self, guild: discord.Guild):
-        """Give the bot's existing roles the name and colour the server's list now has."""
+        """Give the bot's existing roles the name, colour and icon the server's list now has."""
         for title, role_id in self.roles.items():
             role, entry = guild.get_role(role_id), self.catalog.get(title)
             if role is None or entry is None:
                 continue
             name, colour = entry["name"], discord.Colour.from_str(entry["colour"])
             hoist = self.rank_one(title)
-            if (role.name, role.colour, role.hoist) == (name, colour, hoist):
+            icon = await self.new_icon(guild, title, role)
+            if (role.name, role.colour, role.hoist) == (name, colour, hoist) and not icon:
                 continue
             try:
-                await role.edit(name=name, colour=colour, hoist=hoist, reason="The title changed in the game")
+                await role.edit(name=name, colour=colour, hoist=hoist, reason="The title changed in the game", **icon)
+                self.remember_icon(title, icon)
             except discord.Forbidden:
                 raise
             except discord.HTTPException as error:
